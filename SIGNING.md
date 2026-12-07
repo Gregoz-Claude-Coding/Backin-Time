@@ -14,18 +14,23 @@ un certificat auto-signé ne change rien. Aucun certificat ne peut être créé 
 | Certificat OV (Sectigo, SSL.com…) | ~100–250 €/an | l'avertissement disparaît après avoir gagné de la réputation |
 | Certificat EV | ~250–500 €/an | réputation immédiate |
 
-## Brancher un certificat .pfx (OV/EV)
+## Attention : plus de fichier .pfx
 
-1. Encodez le fichier : `base64 -w0 certificat.pfx` (ou `certutil -encode` sous Windows).
-2. Dans GitHub → *Settings → Secrets and variables → Actions*, créez :
-   - `WIN_CSC_LINK` : le contenu base64 du .pfx ;
-   - `WIN_CSC_KEY_PASSWORD` : son mot de passe.
-3. Relancez le workflow : electron-builder signe automatiquement l'installateur et l'application.
-   Sans ces secrets, le build reste non signé (comportement actuel).
+Depuis 2023, les nouveaux certificats de signature de code (OV comme EV) sont fournis avec la clé
+privée **sur un jeton USB ou dans un service cloud** : on ne peut plus les exporter en `.pfx`. Une
+signature depuis GitHub Actions passe donc par un service de signature cloud (Artifact Signing,
+SignPath, SSL.com eSigner, DigiCert KeyLocker…) et non par de simples secrets `CSC_LINK`. Les secrets
+`WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD` du workflow ne servent que si vous disposez d'un ancien
+certificat `.pfx` exportable.
 
-Pour Artifact Signing ou SignPath, il faut ajouter l'étape correspondante au workflow
-(`azure/trusted-signing-action` ou `signpath/github-action-submit-signing-request`) : à faire une
-fois le compte validé.
+## Étapes générales
+
+1. Choisir le fournisseur (tableau ci-dessus) et faire valider votre identité (pièce d'identité pour
+   une personne ; documents d'entreprise pour une société). Comptez de quelques heures à quelques jours.
+2. Me communiquer le fournisseur choisi (jamais les clés ni mots de passe dans une conversation) :
+   j'ajoute l'étape de signature au workflow et vous créez les secrets correspondants dans GitHub →
+   *Settings → Secrets and variables → Actions*.
+3. Relancer le build : l'installateur sort signé.
 
 ## En attendant
 
