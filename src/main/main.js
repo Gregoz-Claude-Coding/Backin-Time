@@ -65,6 +65,7 @@ function createWindow() {
     minWidth: 960,
     minHeight: 620,
     frame: false,
+    fullscreen: true, // application immersive : plein écran
     backgroundColor: '#000000',
     title: 'FilesTimer',
     icon: fs.existsSync(ICON) ? ICON : undefined,
@@ -128,7 +129,7 @@ function createTray() {
       },
       { type: 'separator' },
       {
-        label: 'Quitter',
+        label: 'Quitter FilesTimer (arrête les sauvegardes)',
         click: () => {
           quitting = true;
           app.quit();
@@ -136,7 +137,16 @@ function createTray() {
       },
     ])
   );
-  tray.on('click', showWindow);
+  // Un clic ouvre la fenêtre ; un double-clic lance une sauvegarde (avec notification de confirmation).
+  let clickTimer = null;
+  tray.on('click', () => {
+    clearTimeout(clickTimer);
+    clickTimer = setTimeout(showWindow, 350);
+  });
+  tray.on('double-click', () => {
+    clearTimeout(clickTimer);
+    manualBackup().catch((e) => send({ type: 'error', message: e.message }));
+  });
 }
 
 function setRunning(on) {
@@ -201,7 +211,7 @@ function updateTray() {
   }
   if (trayState.online) {
     tray.setImage(trayIcons.idle);
-    tray.setToolTip('FilesTimer — protégé');
+    tray.setToolTip('FilesTimer — protégé · double-clic : sauvegarder maintenant');
   } else {
     tray.setImage(trayIcons.off);
     tray.setToolTip('FilesTimer — aucun support externe : sauvegarde impossible');

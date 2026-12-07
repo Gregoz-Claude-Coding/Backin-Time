@@ -639,7 +639,6 @@
     $('#bg').style.backgroundImage = 'url("../../assets/skins/aurore.jpg")';
     $('#skins').replaceChildren(h('div', { class: 'label' }, 'Décor'), h('button', { type: 'button', 'aria-pressed': 'true' }, 'Aurore'), h('div', { class: 'soon' }, 'D’autres décors et vos propres images arrivent bientôt.'));
 
-    $('#btn-min').onclick = () => api.minimize();
     $('#btn-close').onclick = () => api.close();
     $('#btn-older').onclick = () => setPos(S.pos + 1);
     $('#btn-newer').onclick = () => setPos(S.pos - 1);

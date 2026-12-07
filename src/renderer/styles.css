@@ -9,10 +9,9 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 #bg{position:fixed;inset:0;background:#000 center/cover no-repeat;transition:opacity 1s}
 #bg::after{content:"";position:absolute;left:0;right:0;bottom:0;height:28%;background:linear-gradient(transparent,rgba(0,0,0,.6))}
 #drag{position:fixed;left:0;right:0;top:0;height:32px;-webkit-app-region:drag;z-index:5}
-#winctl{position:fixed;top:0;right:0;z-index:6;display:flex;-webkit-app-region:no-drag}
-#winctl button{width:46px;height:32px;background:transparent;border:0;font-size:14px;cursor:pointer;color:rgba(255,255,255,.8)}
-#winctl button:hover{background:rgba(255,255,255,.14)}
-#winctl #btn-close:hover{background:#c42b1c}
+#winctl{position:fixed;top:14px;right:18px;z-index:6;display:flex;-webkit-app-region:no-drag}
+#winctl button{height:34px;padding:0 16px;border-radius:17px;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.28);font:inherit;font-size:13px;font-weight:600;cursor:pointer;color:#fff;backdrop-filter:blur(8px)}
+#winctl button:hover{background:#c42b1c;border-color:#c42b1c}
 #viewport{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
 #stage{position:relative;width:1280px;height:800px;flex:none;transform-origin:center center}
 
@@ -31,7 +30,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 #skins .label{font-size:11px;letter-spacing:1px;text-transform:uppercase;color:rgba(255,255,255,.62)}
 #skins button{text-align:left;min-height:36px;padding:9px 12px;border-radius:8px;font-size:13px;cursor:pointer;background:rgba(0,103,192,.85);border:1px solid #8fc4ff}
 #skins .soon{font-size:11px;color:rgba(255,255,255,.55);line-height:1.35;margin-top:4px}
-#status-chip{position:absolute;right:24px;top:40px;display:flex;align-items:center;gap:8px;font-size:12px;color:rgba(255,255,255,.85);background:var(--glass);border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:5px 12px;max-width:520px}
+#status-chip{position:absolute;right:24px;top:64px;display:flex;align-items:center;gap:8px;font-size:12px;color:rgba(255,255,255,.85);background:var(--glass);border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:5px 12px;max-width:520px}
 #status-chip .dot{width:7px;height:7px;border-radius:50%;background:#6ccb5f;flex:none}
 #status-chip.off .dot{background:#ff6b6b}
 #status-chip .bar{width:120px;height:5px;border-radius:3px;background:rgba(255,255,255,.2);overflow:hidden}

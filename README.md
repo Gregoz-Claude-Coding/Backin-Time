@@ -93,10 +93,18 @@ FilesTimer ne touche pas aux fichiers en cours d'utilisation : un fichier Office
 conservée, et il est sauvegardé au passage suivant, une fois fermé. La lecture se fait en partage
 (aucun blocage pour Word, Excel…) et chaque copie est vérifiée (le fichier ne doit pas avoir changé).
 
+## Plein écran et bouton Quitter
+
+L'application s'ouvre en plein écran (immersif). Le bouton **Quitter** en haut à droite ferme la
+fenêtre : FilesTimer continue en arrière-plan dans la zone de notification. Pour l'arrêter
+complètement : clic droit sur l'icône → « Quitter FilesTimer ».
+
 ## Icône de la zone de notification
 
 Grise : aucun support externe branché. En couleur : tout est prêt. Flèche circulaire qui tourne :
-sauvegarde en cours.
+sauvegarde en cours (automatique ou non).
+Un **double-clic** sur l'icône lance une sauvegarde et affiche une notification de confirmation ;
+les sauvegardes automatiques n'affichent aucune notification, seulement l'animation.
 
 ## Installateur et signature
 
