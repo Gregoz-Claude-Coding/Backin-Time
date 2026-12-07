@@ -416,13 +416,28 @@
   document.addEventListener('click', closeMenu);
 
   // ---------- Restauration ----------
+  /** Favoris et accès rapide : remise en place automatique dans le profil, sans choisir de dossier. */
+  async function restoreExtras(snap, items) {
+    S.busy = true;
+    toast('Remise en place de vos favoris et de l’accès rapide…');
+    try {
+      const r = await api.restoreExtras({ snapshotId: snap.id, items });
+      if (r.aborted) toast('Restauration interrompue : la clé a été retirée. Rebranchez-la et recommencez.', true);
+      else if (r.error) toast('Restauration impossible : ' + r.error, true);
+      else { sfx(r.errors.length || r.blocked.length ? 'error' : 'ok'); toast(r.message, !!(r.errors.length || r.blocked.length)); clearSel(); }
+    } catch (err) {
+      toast('Restauration impossible : le support de sauvegarde n’est plus accessible.', true);
+    }
+    S.busy = false;
+  }
+
   async function doRestore(mode) {
     if (S.pos === 0 || !S.sel.size || S.busy) return;
     const snap = snapAt(S.pos);
     const items = [...S.sel.values()].map((e) => ({ root: S.root, rel: e.rel }));
     let target = { mode: 'original' };
     if (S.root === 'corbeille' && mode !== 'dir') toast('Les éléments seront remis à leur emplacement d’origine.');
-    if (S.root === 'extras') { mode = 'dir'; toast('Choisissez un dossier : vous y retrouverez vos favoris à réimporter.'); }
+    if (S.root === 'extras') return restoreExtras(snap, items);
     if (mode === 'dir') {
       const dir = await api.pickFolder({ title: 'Restaurer vers…' });
       if (!dir) return;

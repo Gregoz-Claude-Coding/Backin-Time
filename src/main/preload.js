@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('api', {
   thumb: call('thumb:get'),
   restorePreflight: call('restore:preflight'),
   restore: call('restore:run'),
+  restoreExtras: call('extras:restore'),
   purgePreview: call('purge:preview'),
   purgeRun: call('purge:run'),
   reveal: call('shell:reveal'),
