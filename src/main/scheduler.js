@@ -14,7 +14,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * le support (clé USB) redevient disponible.
  */
 class Scheduler {
-  constructor({ config, onProgress, onDone, onState, onPurged }) {
+  constructor({ config, onProgress, onDone, onState, onPurged, prepare }) {
+    this.prepare = prepare;
     this.config = config;
     this.onProgress = onProgress;
     this.onDone = onDone;
@@ -118,6 +119,7 @@ class Scheduler {
     this.lastAttempt = Date.now();
     this.onState && this.onState({ running: true });
     try {
+      if (this.prepare) { try { await this.prepare(); } catch { /* copie annexe facultative */ } }
       const c = this.config.get();
       const res = await runBackup({
         dest: c.destPath,

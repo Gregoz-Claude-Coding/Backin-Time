@@ -8,6 +8,7 @@ const { Scheduler } = require('./scheduler');
 const { listRemovableDrives, driveDiag } = require('./drives');
 const engine = require('../engine');
 const { Skins } = require('./skins');
+const { EXTRAS_ID, EXTRAS_LABEL, stageExtras } = require('./extras');
 
 const ICONS = path.join(__dirname, '..', '..', 'assets', 'icons');
 const ICON = path.join(ICONS, 'app.png');
@@ -42,6 +43,13 @@ function send(msg) {
   if (win && !win.isDestroyed()) win.webContents.send('app:event', msg);
 }
 
+const extrasDir = () => path.join(app.getPath('userData'), 'staging');
+/** Ajoute (une fois) la source « Favoris et accès rapide » aux configurations existantes. */
+function ensureExtras(c) {
+  if (!c.sources.some((s) => s.id === EXTRAS_ID)) c.sources.push({ id: EXTRAS_ID, label: EXTRAS_LABEL, path: extrasDir(), enabled: true });
+  return c;
+}
+
 function defaultSources() {
   const mk = (id, label, name) => {
     try {
@@ -57,6 +65,7 @@ function defaultSources() {
     mk('pictures', 'Images', 'pictures'),
     mk('videos', 'Vidéos', 'videos'),
     mk('music', 'Musique', 'music'),
+    { id: EXTRAS_ID, label: EXTRAS_LABEL, path: extrasDir(), enabled: true },
   ].filter(Boolean);
 }
 
@@ -234,6 +243,7 @@ function registerIpc() {
   ipcMain.handle('state:get', async () => {
     const c = config.get();
     if (!c.sources.length) c.sources = defaultSources();
+    else if (!c.extrasAsked) Object.assign(c, config.set({ sources: ensureExtras(c).sources, extrasAsked: true }));
     const status = c.destPath ? await getStore().probe(c.destDev) : 'absent';
     const online = status === 'ok';
     return {
@@ -291,6 +301,7 @@ function registerIpc() {
   ipcMain.handle('config:save', (_e, patch) => {
     const allowed = {};
     for (const k of ['destPath', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens', 'skinDim', 'sounds']) if (k in patch) allowed[k] = patch[k];
+    if (Array.isArray(allowed.sources)) allowed.sources = allowed.sources.map((x) => (x && x.id === EXTRAS_ID ? { ...x, path: extrasDir() } : x));
     if ('destPath' in allowed) {
       const m = /^([a-zA-Z]):/.exec(String(allowed.destPath || ''));
       if (process.platform === 'win32') {
@@ -450,6 +461,7 @@ else {
     skins = new Skins(app.getPath('userData'), config);
     scheduler = new Scheduler({
       config,
+      prepare: async () => { const x = config.get().sources.find((q) => q.id === EXTRAS_ID); if (x && x.enabled !== false) await stageExtras(x.path); },
       onProgress: (p) => send({ type: 'progress', ...p }),
       onDone: (r) => send({ type: 'backup-done', ...r }),
       onState: (s) => {

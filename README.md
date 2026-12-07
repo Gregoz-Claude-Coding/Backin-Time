@@ -108,6 +108,16 @@ rebranché verrouillé, la fenêtre principale l'indique avec un bouton « Déve
 notification unique invite à agir ; la sauvegarde reprend dès que le disque est ouvert.
 Les autres chiffrements (VeraCrypt…) ne sont pas détectés : le disque doit être monté avant d'être choisi.
 
+## Favoris des navigateurs et accès rapide
+
+Une source « Favoris et accès rapide » est ajoutée aux dossiers sauvegardés (désactivable dans les réglages). Avant chaque sauvegarde, FilesTimer en fait une copie de travail :
+
+- **Edge, Chrome, Brave, Vivaldi, Chromium** : fichier `Bookmarks` de chaque profil, plus un export `favoris.html` importable dans n'importe quel navigateur ;
+- **Firefox** : dernière sauvegarde interne des favoris (`bookmarkbackups`) et `places.sqlite` (copie au mieux si Firefox est ouvert) ;
+- **Accès rapide de l'Explorateur** : fichiers de destinations automatiques/personnalisées, liste lisible `Acces-rapide.txt` et dossier « Liens ».
+
+Pour restaurer, choisissez un dossier de destination, puis réimportez le fichier voulu depuis le navigateur.
+
 ## Fichiers ouverts
 
 FilesTimer ne touche pas aux fichiers en cours d'utilisation : un fichier Office ouvert (présence de
@@ -186,7 +196,7 @@ empêche une sauvegarde et une purge de tourner en même temps sur la clé. La s
 
 ## État du projet et suite
 
-Version 0.4.1. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
+Version 0.5.0. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
 restauration (fichiers et dossiers, avec gestion des conflits), assistant de configuration,
 planification, purge et conservation, décor Aurore.
 

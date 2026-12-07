@@ -418,6 +418,7 @@
     const snap = snapAt(S.pos);
     const items = [...S.sel.values()].map((e) => ({ root: S.root, rel: e.rel }));
     let target = { mode: 'original' };
+    if (S.root === 'extras') { mode = 'dir'; toast('Choisissez un dossier : vous y retrouverez vos favoris à réimporter.'); }
     if (mode === 'dir') {
       const dir = await api.pickFolder({ title: 'Restaurer vers…' });
       if (!dir) return;
