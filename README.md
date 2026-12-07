@@ -69,6 +69,40 @@ de son dossier `FilesTimer`.
 - Aucun chemin ne peut sortir de sa racine à la restauration (`..` refusé).
 - Les fichiers restaurés sont écrits sous un nom temporaire puis renommés.
 
+## Aperçu
+
+| Maintenant | Voyage dans le temps |
+|---|---|
+| ![](docs/screens/1-maintenant.png) | ![](docs/screens/2-voyage.png) |
+| **Assistant** | **Support absent** |
+| ![](docs/screens/3-assistant.png) | ![](docs/screens/5-support-absent.png) |
+
+*Captures de l'interface avec des données fictives.*
+
+## Support de sauvegarde
+
+Le support se désigne par sa **lettre de lecteur** (ex. `E:`). Seuls les clés USB et disques externes
+sont proposés ; le disque système est refusé. Sans support externe branché, l'application l'indique
+clairement et la sauvegarde comme la restauration sont impossibles. Le numéro de série du volume est
+mémorisé : une autre clé qui reprendrait la même lettre n'est pas utilisée par erreur.
+
+## Fichiers ouverts
+
+FilesTimer ne touche pas aux fichiers en cours d'utilisation : un fichier Office ouvert (présence de
+`~$…`), verrouillé par Windows ou modifié depuis moins de 5 s est ignoré, sa version précédente est
+conservée, et il est sauvegardé au passage suivant, une fois fermé. La lecture se fait en partage
+(aucun blocage pour Word, Excel…) et chaque copie est vérifiée (le fichier ne doit pas avoir changé).
+
+## Icône de la zone de notification
+
+Grise : aucun support externe branché. En couleur : tout est prêt. Flèche circulaire qui tourne :
+sauvegarde en cours.
+
+## Installateur et signature
+
+L'installateur affiche un diaporama d'aperçu de l'application. Il n'est **pas signé** : voir
+[SIGNING.md](SIGNING.md) pour supprimer l'avertissement SmartScreen.
+
 ## Fonctionnement en arrière-plan
 
 La croix ferme la fenêtre mais pas l'application : elle reste dans la zone de notification

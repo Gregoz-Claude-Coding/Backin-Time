@@ -8,7 +8,13 @@ const { Scheduler } = require('./scheduler');
 const { listRemovableDrives } = require('./drives');
 const engine = require('../engine');
 
-const ICON = path.join(__dirname, '..', '..', 'build', 'icon.png');
+const ICONS = path.join(__dirname, '..', '..', 'assets', 'icons');
+const ICON = path.join(ICONS, 'app.png');
+const trayImg = (n) => nativeImage.createFromPath(path.join(ICONS, n + '.png'));
+let trayIcons = null;
+const trayState = { online: false, running: false };
+let spinTimer = null;
+let spinFrame = 0;
 let win = null;
 let tray = null;
 let notifiedTray = false;
@@ -95,8 +101,9 @@ function showWindow() {
 
 function createTray() {
   if (!fs.existsSync(ICON)) return;
-  tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
-  tray.setToolTip('FilesTimer');
+  trayIcons = { idle: trayImg('tray-idle'), off: trayImg('tray-off'), sync: Array.from({ length: 12 }, (_, i) => trayImg('tray-sync-' + String(i).padStart(2, '0'))) };
+  tray = new Tray(trayIcons.off);
+  updateTray();
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: 'Ouvrir FilesTimer', click: showWindow },
@@ -117,6 +124,33 @@ function createTray() {
   tray.on('click', showWindow);
 }
 
+/** Icône de zone de notification : grise sans support, en couleur au repos, flèche tournante pendant la sauvegarde. */
+function updateTray() {
+  if (!tray || !trayIcons) return;
+  if (trayState.running) {
+    tray.setToolTip('FilesTimer — sauvegarde en cours…');
+    if (!spinTimer) {
+      spinTimer = setInterval(() => {
+        spinFrame = (spinFrame + 1) % trayIcons.sync.length;
+        tray.setImage(trayIcons.sync[spinFrame]);
+      }, 110);
+      tray.setImage(trayIcons.sync[0]);
+    }
+    return;
+  }
+  if (spinTimer) {
+    clearInterval(spinTimer);
+    spinTimer = null;
+  }
+  if (trayState.online) {
+    tray.setImage(trayIcons.idle);
+    tray.setToolTip('FilesTimer — protégé');
+  } else {
+    tray.setImage(trayIcons.off);
+    tray.setToolTip('FilesTimer — aucun support externe : sauvegarde impossible');
+  }
+}
+
 function guardRoot(root) {
   const src = config.get().sources.find((s) => s.id === root);
   if (!src) throw new Error('Dossier inconnu');
@@ -127,7 +161,7 @@ function registerIpc() {
   ipcMain.handle('state:get', async () => {
     const c = config.get();
     if (!c.sources.length) c.sources = defaultSources();
-    const online = c.destPath ? await getStore().isOnline() : false;
+    const online = c.destPath ? await getStore().isOnline(config.get().destDev) : false;
     return {
       config: c,
       configured: config.isConfigured(),
@@ -151,6 +185,15 @@ function registerIpc() {
   ipcMain.handle('config:save', (_e, patch) => {
     const allowed = {};
     for (const k of ['destPath', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim']) if (k in patch) allowed[k] = patch[k];
+    if ('destPath' in allowed) {
+      const m = /^([a-zA-Z]):/.exec(String(allowed.destPath || ''));
+      if (process.platform === 'win32') {
+        if (!m) return { error: 'Choisissez la lettre d\'un lecteur externe (clé USB ou disque externe).' };
+        if ((process.env.SystemDrive || 'C:').toUpperCase() === m[1].toUpperCase() + ':') return { error: 'Le disque système ne peut pas servir de support de sauvegarde : branchez une clé USB ou un disque externe.' };
+      }
+      allowed.destPath = m ? m[1].toUpperCase() + ':\\' : String(allowed.destPath || '');
+      try { allowed.destDev = String(fs.statSync(allowed.destPath, { bigint: true }).dev); } catch { return { error: 'Ce lecteur est introuvable. Branchez la clé USB puis réessayez.' }; }
+    }
     const c = config.set(allowed);
     store = null;
     if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!c.launchAtLogin, args: ['--hidden'] });
@@ -166,7 +209,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('snaps:list', async () => {
-    if (!config.isConfigured() || !(await getStore().isOnline())) return { online: false, snapshots: [] };
+    if (!config.isConfigured() || !(await getStore().isOnline(config.get().destDev))) return { online: false, snapshots: [] };
     return { online: true, snapshots: await getStore().listSnapshots() };
   });
 
@@ -228,7 +271,7 @@ function registerIpc() {
   // Aperçu : ne supprime rien, annonce ce qui serait supprimé et la place libérée.
   ipcMain.handle('purge:preview', async (_e, policy) => {
     try {
-      if (!config.isConfigured() || !(await getStore().isOnline())) return { error: 'Le support de sauvegarde est introuvable. Branchez la clé USB.' };
+      if (!config.isConfigured() || !(await getStore().isOnline(config.get().destDev))) return { error: 'Le support de sauvegarde est introuvable. Branchez la clé USB.' };
       return await engine.purge({ dest: config.get().destPath, policy: policyOf(policy || config.get().retention), dryRun: true });
     } catch (e) {
       return { error: e.message };
@@ -262,7 +305,12 @@ else {
       config,
       onProgress: (p) => send({ type: 'progress', ...p }),
       onDone: (r) => send({ type: 'backup-done', ...r }),
-      onState: (s) => send({ type: 'state', ...s }),
+      onState: (s) => {
+        if ('online' in s) trayState.online = !!s.online;
+        if ('running' in s) trayState.running = !!s.running;
+        updateTray();
+        send({ type: 'state', ...s });
+      },
       onPurged: (r) => send({ type: 'purged', ...r }),
     });
     // Service de fond discret : priorité CPU/disque réduite pour ne jamais gêner l'utilisateur.

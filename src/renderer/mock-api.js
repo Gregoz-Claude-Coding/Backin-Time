@@ -31,7 +31,7 @@
   const listeners = [];
   window.api = {
     getState: async () => ({ config: JSON.parse(JSON.stringify(cfg)), configured: !location.hash.includes('setup'), online: !location.hash.includes('offline'), running: false, version: 'dev', platform: 'mock' }),
-    listDrives: async () => [{ path: 'E:\\', letter: 'E:', label: 'CLE_USB', removable: true, size: 128e9, free: 96e9, fs: 'exFAT' }, { path: 'C:\\', letter: 'C:', label: 'Windows', removable: false, size: 512e9, free: 200e9, fs: 'NTFS' }],
+    listDrives: async () => (location.hash.includes('nodrive') ? [] : [{ path: 'E:\\', letter: 'E:', label: 'CLE_USB', removable: true, size: 128e9, free: 96e9, fs: 'exFAT' }]),
     pickFolder: async () => 'D:\\Sortie',
     saveConfig: async (p) => Object.assign(cfg, p),
     backupNow: async () => ({ changed: false }),

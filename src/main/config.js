@@ -11,6 +11,7 @@ const DEFAULTS = {
   launchAtLogin: true,
   retention: { mode: 'smart', maxAgeDays: 0 },
   autoReclaim: true,
+  destDev: '',
 };
 
 class Config {
@@ -31,6 +32,10 @@ class Config {
   }
   set(patch) {
     const next = { ...this.data, ...patch };
+    // Le support est désigné par sa lettre de lecteur (ex. « E:\\ »).
+    const m = /^([a-zA-Z]):/.exec(String(next.destPath || ''));
+    if (m) next.destPath = m[1].toUpperCase() + ':\\';
+    next.destDev = String(next.destDev || '');
     next.intervalMin = Math.max(5, Math.min(1440, Number(next.intervalMin) || 60));
     next.sources = (next.sources || []).map((s) => ({
       id: String(s.id).replace(/[^\w-]/g, ''),

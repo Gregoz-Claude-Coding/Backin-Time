@@ -193,7 +193,7 @@
       side.push(h('button', { type: 'button', class: src.id === S.root ? 'on' : '', onclick: () => { S.root = src.id; S.path = ''; clearSel(true); reloadFront(); } }, src.label));
     }
     side.push(h('div', { class: 'h' }, 'Support'));
-    side.push(h('div', { class: 'usb' }, S.cfg.destPath || '—'));
+    side.push(h('div', { class: 'usb' }, S.cfg.destPath ? `Lecteur ${S.cfg.destPath.slice(0, 2)}` : '—'));
     w.side.replaceChildren(...side);
     // boutons selon contexte
     const live = w.idx === 0;
@@ -447,7 +447,7 @@
     $('#btn-backup').disabled = !S.online || S.running;
     const banner = $('#banner');
     banner.hidden = S.online;
-    banner.textContent = 'Branchez la clé USB de sauvegarde pour remonter dans le temps.';
+    banner.textContent = `Aucun support externe détecté${S.cfg.destPath ? ' (lecteur ' + S.cfg.destPath.slice(0, 2) + ')' : ''} : la sauvegarde et la restauration sont impossibles. Branchez la clé USB ou le disque externe.`;
   }
 
   async function backupNow() {
@@ -478,7 +478,9 @@
     if (m.type === 'progress') renderStatus(m);
     else if (m.type === 'backup-done') {
       S.running = false;
-      if (m.changed) toast(`Sauvegarde terminée : ${m.added} nouveau(x), ${m.modified} modifié(s), ${m.deleted} supprimé(s).`);
+      const open = m.skipped ? ` ${m.skipped} ${plural(m.skipped, 'fichier ouvert ou en cours d’écriture sera sauvegardé', 'fichiers ouverts ou en cours d’écriture seront sauvegardés')} au prochain passage.` : '';
+      if (m.changed) toast(`Sauvegarde terminée : ${m.added} nouveau(x), ${m.modified} modifié(s), ${m.deleted} supprimé(s).${open}`);
+      else if (m.skipped) toast(open.trim());
       refreshSnaps();
     } else if (m.type === 'state') {
       if ('running' in m) { S.running = m.running; if (!m.running) renderStatus(); }
@@ -498,7 +500,7 @@
     const cfg = JSON.parse(JSON.stringify(st.config));
     cfg.retention = Object.assign({ mode: 'smart', maxAgeDays: 0 }, cfg.retention);
     if (cfg.autoReclaim === undefined) cfg.autoReclaim = true;
-    const drives = await api.listDrives();
+    let drives = await api.listDrives();
     let space = null;
     const spaceText = (r) =>
       !r ? 'Calcul de l’espace utilisé…'
@@ -507,17 +509,19 @@
     if (!first) api.purgePreview(cfg.retention).then((r) => { space = r; const el = $('#space-info'); if (el) el.textContent = spaceText(r); });
     const sizeTxt = (d) => (d.size ? ` · ${fmtSize(d.free)} libres sur ${fmtSize(d.size)}` : '');
     const draw = () => {
-      const onSystem = /^[cC]:/.test(cfg.destPath || '');
+      const pick = (d) => { cfg.destPath = d.path; draw(); };
       const driveRows = drives.map((d) =>
-        h('div', { class: 'row' + (cfg.destPath === d.path ? ' on' : ''), role: 'radio', tabindex: 0, 'aria-checked': String(cfg.destPath === d.path), onclick: () => { cfg.destPath = d.path; draw(); }, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); cfg.destPath = d.path; draw(); } } },
-          h('b', {}, `${d.label} (${d.letter})`), h('span', { class: 'p' }, d.removable ? 'Disque amovible' : 'Disque local'), h('small', {}, (d.fs ? d.fs : '') + sizeTxt(d))));
-      const custom = cfg.destPath && !drives.some((d) => d.path === cfg.destPath) ? [h('div', { class: 'row on' }, h('b', {}, 'Dossier choisi'), h('span', { class: 'p' }, cfg.destPath))] : [];
+        h('div', { class: 'row' + (cfg.destPath === d.path ? ' on' : ''), role: 'radio', tabindex: 0, 'aria-checked': String(cfg.destPath === d.path), onclick: () => pick(d), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(d); } } },
+          h('b', {}, `Lecteur ${d.letter}`), h('span', { class: 'p' }, `${d.label}${d.fs ? ' · ' + d.fs : ''}`), h('small', {}, d.size ? `${fmtSize(d.free)} libres sur ${fmtSize(d.size)}` : '')));
+      const missing = cfg.destPath && !drives.some((d) => d.path === cfg.destPath);
+      const noDrive = h('div', { class: 'warn', role: 'alert' }, h('b', {}, 'Aucune clé USB ni disque externe détecté. '), 'La sauvegarde est impossible sans support externe : branchez-en un, il apparaîtra ici automatiquement.');
       const srcRows = cfg.sources.map((s) =>
         h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: s.enabled !== false, onchange: (e) => { s.enabled = e.target.checked; } }), h('span', {}, `${s.label} `), h('span', { class: 'p', style: 'color:#777;font-size:11.5px' }, s.path)));
       const prog = h('div', { id: 'setup-prog', hidden: true }, h('div', { class: 'prog' }, h('i')), h('div', { id: 'setup-prog-t', style: 'font-size:12.5px;color:#555' }, ''));
-      const save = h('button', { type: 'button', class: 'btn primary', disabled: !cfg.destPath || !cfg.sources.some((s) => s.enabled !== false), onclick: async () => {
+      const save = h('button', { type: 'button', class: 'btn primary', disabled: !drives.some((d) => d.path === cfg.destPath) || !cfg.sources.some((s) => s.enabled !== false), onclick: async () => {
         save.disabled = true;
-        await api.saveConfig({ destPath: cfg.destPath, sources: cfg.sources, intervalMin: cfg.intervalMin, autoBackup: cfg.autoBackup, launchAtLogin: cfg.launchAtLogin, retention: cfg.retention, autoReclaim: cfg.autoReclaim });
+        const saved = await api.saveConfig({ destPath: cfg.destPath, sources: cfg.sources, intervalMin: cfg.intervalMin, autoBackup: cfg.autoBackup, launchAtLogin: cfg.launchAtLogin, retention: cfg.retention, autoReclaim: cfg.autoReclaim });
+        if (saved && saved.error) { toast(saved.error, true); save.disabled = false; return; }
         S.cfg = (await api.getState()).config;
         if (!S.rootOk()) S.root = enabledSources()[0].id;
         if (first) {
@@ -538,14 +542,13 @@
       } }, first ? 'Commencer la sauvegarde' : 'Enregistrer');
       $('#modal-host').replaceChildren(
         h('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Réglages de sauvegarde' },
-          h('div', { class: 'dlg' },
+          h('div', { class: 'dlg', id: 'setup-dlg' },
             h('h2', {}, first ? 'Bienvenue dans FilesTimer' : 'Réglages'),
             h('p', {}, 'FilesTimer copie vos dossiers personnels sur un support externe et conserve chaque version : vous pourrez revenir dans le temps et récupérer ce qui a été supprimé ou déplacé.'),
-            h('h3', {}, '1. Où sauvegarder ?'),
-            ...(drives.length ? driveRows : [h('div', { class: 'p', style: 'font-size:12.5px;color:#777;margin-bottom:6px' }, 'Aucun lecteur détecté automatiquement. Choisissez un dossier sur votre clé USB.')]),
-            ...custom,
-            h('button', { type: 'button', class: 'btn', style: 'margin-top:4px', onclick: async () => { const p = await api.pickFolder({ title: 'Dossier de sauvegarde (sur la clé USB)' }); if (p) { cfg.destPath = p; draw(); } } }, 'Parcourir…'),
-            onSystem ? h('div', { class: 'warn' }, 'Ce dossier est sur le disque système : si le PC tombe en panne, la sauvegarde aussi. Choisissez de préférence une clé USB ou un disque externe.') : null,
+            h('h3', {}, '1. Sur quel lecteur sauvegarder ?'),
+            h('p', { style: 'font-size:12.5px;color:#666;margin:0 0 6px' }, 'Choisissez la lettre du lecteur externe (clé USB ou disque externe). Le disque de l’ordinateur n’est pas proposé : une sauvegarde au même endroit que les fichiers ne protège de rien.'),
+            ...(drives.length ? driveRows : [noDrive]),
+            missing && drives.length ? h('div', { class: 'warn' }, `Le lecteur ${cfg.destPath.slice(0, 2)} n’est pas branché. Choisissez un des lecteurs ci-dessus.`) : null,
             h('h3', {}, '2. Quoi sauvegarder ?'),
             ...srcRows,
             h('button', { type: 'button', class: 'btn', onclick: async () => { const p = await api.pickFolder({ title: 'Ajouter un dossier à sauvegarder' }); if (p) { const base = p.split(/[\\/]/).filter(Boolean).pop() || 'Dossier'; cfg.sources.push({ id: 'custom' + Date.now().toString(36), label: base, path: p, enabled: true }); draw(); } } }, 'Ajouter un dossier…'),
@@ -571,7 +574,25 @@
         )
       );
     };
+    const sig = (l) => l.map((d) => d.path).join('|');
+    const autoPick = () => { if (!drives.some((d) => d.path === cfg.destPath) && drives.length === 1) cfg.destPath = drives[0].path; };
+    autoPick();
     draw();
+    // Détecte le branchement / débranchement d'une clé pendant que la fenêtre est ouverte.
+    const poll = setInterval(async () => {
+      const dlg = $('#setup-dlg');
+      if (!dlg) return clearInterval(poll);
+      const prog = $('#setup-prog');
+      if (prog && !prog.hidden) return;
+      const next = await api.listDrives();
+      if (sig(next) === sig(drives)) return;
+      const top = dlg.scrollTop;
+      drives = next;
+      autoPick();
+      draw();
+      const d2 = $('#setup-dlg');
+      if (d2) d2.scrollTop = top;
+    }, 3000);
   }
 
   // ---------- Purge ----------

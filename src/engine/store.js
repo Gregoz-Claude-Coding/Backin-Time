@@ -100,9 +100,14 @@ class Store {
     throw new Error('Une autre opération FilesTimer est en cours sur ce support.');
   }
 
-  async isOnline() {
+  /**
+   * Le support est-il présent ? Si `expectDev` est fourni (numéro de série du volume),
+   * une autre clé qui aurait récupéré la même lettre n'est pas prise pour la bonne.
+   */
+  async isOnline(expectDev) {
     try {
-      await fsp.access(this.dest);
+      const st = await fsp.stat(this.dest, { bigint: true });
+      if (expectDev && String(st.dev) !== String(expectDev)) return false;
       return true;
     } catch {
       return false;

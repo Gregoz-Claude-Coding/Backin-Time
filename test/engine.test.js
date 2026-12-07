@@ -232,3 +232,49 @@ test('sécurité : aucun chemin ne peut sortir de sa racine', async () => {
     await sb.cleanup();
   }
 });
+
+test('fichiers ouverts dans Office ou en cours d\'écriture : ignorés, version précédente conservée', async () => {
+  const { openedByOffice } = require('../src/engine/backup');
+  assert.equal(openedByOffice('Rapport.docx', new Set(['Rapport.docx', '~$pport.docx'])), true);
+  assert.equal(openedByOffice('a.xlsx', new Set(['a.xlsx', '~$a.xlsx'])), true);
+  assert.equal(openedByOffice('Rapport.docx', new Set(['Rapport.docx', '~$autre.docx'])), false);
+  assert.equal(openedByOffice('x.odt', new Set(['x.odt', '.~lock.x.odt#'])), true);
+  const sb = await sandbox();
+  try {
+    const f = path.join(sb.docs, 'Rapport.docx');
+    await fsp.writeFile(f, 'v1');
+    await bk(sb);
+    await fsp.writeFile(f, 'v2 en cours d\'édition');
+    await fsp.writeFile(path.join(sb.docs, '~$pport.docx'), 'lock');
+    await fsp.writeFile(path.join(sb.docs, 'autre.txt'), 'neuf');
+    const r = await bk(sb);
+    assert.equal(r.skipped, 1);
+    assert.ok(r.errors.some((e) => e.error === 'FICHIER_OUVERT'));
+    const store = new Store(sb.usb);
+    const view = new SnapshotView(await store.loadManifest((await store.listSnapshots())[0].id));
+    const names = view.listDir('documents', '').map((e) => e.name);
+    assert.ok(names.includes('Rapport.docx') && names.includes('autre.txt'));
+    assert.ok(!names.includes('~$pport.docx'));
+    // Une fois fermé (verrou supprimé), la nouvelle version est sauvegardée.
+    await fsp.rm(path.join(sb.docs, '~$pport.docx'));
+    const r2 = await bk(sb);
+    assert.equal(r2.modified, 1);
+    assert.equal(r2.skipped, 0);
+  } finally {
+    await sb.cleanup();
+  }
+});
+
+test('fichier modifié à l\'instant : reporté au passage suivant', async () => {
+  const sb = await sandbox();
+  try {
+    const f = path.join(sb.desk, 'live.txt');
+    await fsp.writeFile(f, 'x');
+    const st = await fsp.stat(f);
+    const r = await runBackup({ dest: sb.usb, sources: sb.sources, now: () => st.mtimeMs + 1000 });
+    assert.equal(r.skipped, 1);
+    assert.ok(r.errors.some((e) => e.error === 'FICHIER_EN_COURS'));
+  } finally {
+    await sb.cleanup();
+  }
+});

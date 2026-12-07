@@ -36,7 +36,7 @@ class Scheduler {
   async online() {
     const c = this.config.get();
     if (!c.destPath) return false;
-    return new Store(c.destPath).isOnline();
+    return new Store(c.destPath).isOnline(c.destDev);
   }
 
   async tick() {
