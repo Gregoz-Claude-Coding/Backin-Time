@@ -1,0 +1,57 @@
+[
+  {
+    "id": "aurore",
+    "label": "Aurore",
+    "file": "aurore.jpg"
+  },
+  {
+    "id": "lune",
+    "label": "Lune",
+    "file": "lune.jpg"
+  },
+  {
+    "id": "nebuleuse",
+    "label": "Nébuleuse",
+    "file": "nebuleuse.jpg"
+  },
+  {
+    "id": "desert",
+    "label": "Désert",
+    "file": "desert.jpg"
+  },
+  {
+    "id": "ocean",
+    "label": "Océan",
+    "file": "ocean.jpg"
+  },
+  {
+    "id": "foret",
+    "label": "Forêt",
+    "file": "foret.jpg"
+  },
+  {
+    "id": "temps",
+    "label": "Tunnel du temps",
+    "file": "temps.jpg"
+  },
+  {
+    "id": "feerique",
+    "label": "Forêt féerique",
+    "file": "feerique.jpg"
+  },
+  {
+    "id": "horloge",
+    "label": "Horloge mécanique",
+    "file": "horloge.jpg"
+  },
+  {
+    "id": "cristal",
+    "label": "Cristal",
+    "file": "cristal.jpg"
+  },
+  {
+    "id": "galaxie",
+    "label": "Galaxie",
+    "file": "galaxie.jpg"
+  }
+]

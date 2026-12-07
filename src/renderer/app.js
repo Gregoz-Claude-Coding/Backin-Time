@@ -1,0 +1,831 @@
+'use strict';
+(() => {
+  const api = window.api;
+  const $ = (s, el = document) => el.querySelector(s);
+
+  /** Petit constructeur DOM : tout texte passe par textContent (jamais innerHTML). */
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === false || v === null || v === undefined) continue;
+      if (k === 'class') el.className = v;
+      else if (k === 'style') el.style.cssText = v;
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else if (v === true) el.setAttribute(k, '');
+      else el.setAttribute(k, v);
+    }
+    for (const kid of kids.flat()) {
+      if (kid === null || kid === undefined || kid === false) continue;
+      el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+    }
+    return el;
+  }
+
+  // ---------- Mise en forme ----------
+  const fDay = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  const fHour = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  const fShort = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' });
+  const fShortY = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  const fullDate = (t) => cap(fDay.format(t)) + ' · ' + fHour.format(t);
+  function tickLabel(t) {
+    const d = new Date(t);
+    const today = new Date();
+    const mid = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const diff = Math.round((mid(today) - mid(d)) / 86400000);
+    if (diff === 0) return 'Auj. ' + fHour.format(d);
+    if (diff === 1) return 'Hier ' + fHour.format(d);
+    if (d.getFullYear() === today.getFullYear()) return fShort.format(d) + ' ' + fHour.format(d);
+    return fShortY.format(d);
+  }
+  function fmtSize(n) {
+    if (n < 1024) return n + ' o';
+    const u = ['Ko', 'Mo', 'Go', 'To'];
+    let i = -1;
+    do {
+      n /= 1024;
+      i++;
+    } while (n >= 1024 && i < u.length - 1);
+    return n.toFixed(n < 10 ? 1 : 0).replace('.', ',') + ' ' + u[i];
+  }
+  const plural = (n, a, b) => (n > 1 ? b : a);
+
+  // ---------- Défilement : molette et pavé tactile ----------
+  // Cumul nécessaire pour un pas au pavé tactile, selon la sensibilité (1 = très peu sensible … 10 = très sensible).
+  const WHEEL_TH = [300, 220, 160, 120, 90, 70, 55, 40, 30, 20];
+  const wheelThreshold = () => WHEEL_TH[Math.max(1, Math.min(10, Number(S.cfg && S.cfg.wheelSens) || 7)) - 1];
+  function createStepper(onStep, onProgress) {
+    let acc = 0, lastEvt = 0, locked = false, streak = 0, lastMouse = 0;
+    return (e) => {
+      const now = Date.now();
+      const gap = now - lastEvt;
+      lastEvt = now;
+      streak = gap < 40 ? streak + 1 : 0; // rafale d'évènements rapprochés = pavé tactile
+      if (gap > 200) { acc = 0; locked = false; } // nouveau geste
+      if (locked) return;
+      const dy = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
+      if (streak < 2 && Math.abs(dy) >= 80 && Number.isInteger(dy)) { // cran de molette
+        if (now - lastMouse < 300) return;
+        lastMouse = now;
+        onStep(dy < 0 ? 1 : -1);
+        return;
+      }
+      if (acc && Math.sign(dy) !== Math.sign(acc)) acc = 0; // changement de sens
+      acc += dy;
+      const th = wheelThreshold();
+      if (onProgress) onProgress(Math.min(1, Math.abs(acc) / th));
+      if (Math.abs(acc) < th) return;
+      onStep(acc < 0 ? 1 : -1);
+      acc = 0;
+      locked = true;
+      if (onProgress) onProgress(0);
+    };
+  }
+  const mainStepper = createStepper((dir) => { S.lastWheel = Date.now(); setPos(S.pos + dir); });
+
+
+  const EXT = {
+    doc: ['#2b579a', 'DOC'], docx: ['#2b579a', 'DOC'], odt: ['#2b579a', 'DOC'], rtf: ['#2b579a', 'DOC'],
+    xls: ['#217346', 'XLS'], xlsx: ['#217346', 'XLS'], csv: ['#217346', 'CSV'], ods: ['#217346', 'XLS'],
+    ppt: ['#d24726', 'PPT'], pptx: ['#d24726', 'PPT'], pdf: ['#d9363e', 'PDF'],
+    txt: ['#6b7280', 'TXT'], md: ['#6b7280', 'MD'], log: ['#6b7280', 'LOG'],
+    zip: ['#8a6d1f', 'ZIP'], rar: ['#8a6d1f', 'RAR'], '7z': ['#8a6d1f', '7Z'],
+    mp3: ['#7a4fc4', 'MP3'], wav: ['#7a4fc4', 'WAV'], flac: ['#7a4fc4', 'FLAC'],
+    mp4: ['#c0392b', 'MP4'], mkv: ['#c0392b', 'MKV'], avi: ['#c0392b', 'AVI'], mov: ['#c0392b', 'MOV'],
+    exe: ['#444', 'EXE'], msi: ['#444', 'MSI'],
+  };
+  const IMG = new Set(['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp']);
+  const extOf = (n) => (n.includes('.') ? n.slice(n.lastIndexOf('.') + 1).toLowerCase() : '');
+
+  // ---------- État ----------
+  const S = {
+    cfg: null,
+    online: false,
+    snaps: [], // du plus récent au plus ancien ; index de pile = 1..n, 0 = « Maintenant »
+    pos: 0,
+    root: 'desktop',
+    path: '',
+    sel: new Map(),
+    filter: '',
+    wins: new Map(),
+    busy: false,
+    thumbs: new Map(),
+    lastWheel: 0,
+  };
+  const total = () => S.snaps.length + 1;
+  const snapAt = (idx) => (idx === 0 ? null : S.snaps[idx - 1]);
+  const rootObj = () => (S.cfg.sources || []).find((s) => s.id === S.root);
+  const enabledSources = () => (S.cfg.sources || []).filter((s) => s.enabled !== false);
+
+  // ---------- Mise à l'échelle de la scène ----------
+  function fit() {
+    const k = Math.min(window.innerWidth / 1280, (window.innerHeight - 8) / 800);
+    $('#stage').style.transform = `scale(${k})`;
+    S.scale = k;
+  }
+  window.addEventListener('resize', fit);
+
+  // ---------- Notifications ----------
+  let toastTimer;
+  function toast(msg, err) {
+    const t = $('#toast');
+    t.replaceChildren(h('div', {}, msg));
+    t.className = err ? 'err' : '';
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (t.hidden = true), err ? 7000 : 5000);
+  }
+
+  // ---------- Pile de fenêtres ----------
+  function stageXY(e) {
+    const r = $('#stage').getBoundingClientRect();
+    return [(e.clientX - r.left) / S.scale, (e.clientY - r.top) / S.scale];
+  }
+
+  function makeWindow(idx) {
+    const w = { idx, key: '', el: null };
+    const title = h('b', {}, '');
+    const chip = h('span', { class: 'chip' }, '');
+    const btnRestore = h('button', { type: 'button', class: 'tbtn primary', onclick: () => doRestore('original') }, 'Restaurer');
+    const btnRestoreTo = h('button', { type: 'button', class: 'tbtn plain', onclick: () => doRestore('dir') }, 'Restaurer vers…');
+    const selText = h('span', { class: 'seltext' }, '');
+    const back = h('button', { type: 'button', class: 'nav', 'aria-label': 'Dossier parent', onclick: () => navigate(S.path.split('/').slice(0, -1).join('/')) }, '↑');
+    const crumbs = h('div', { class: 'crumbs' });
+    const search = h('input', { type: 'text', class: 'search', placeholder: 'Rechercher dans ce dossier', 'aria-label': 'Rechercher', oninput: (e) => { S.filter = e.target.value.toLowerCase(); redrawFront(); } });
+    const side = h('div', { class: 'side' });
+    const grid = h('div', { class: 'grid' });
+    const files = h('div', { class: 'files' }, h('button', { type: 'button', class: 'bgclick', 'aria-label': 'Désélectionner', onclick: () => clearSel() }), grid);
+    const status = h('div', { class: 'status' }, '');
+    const el = h('div', { class: 'win' },
+      h('div', { class: 'titlebar' }, h('span', { class: 'fold' }), title, chip),
+      h('div', { class: 'toolbar' }, btnRestore, btnRestoreTo, h('span', { class: 'grow' }), selText),
+      h('div', { class: 'addr' }, back, crumbs, search),
+      h('div', { class: 'body' }, side, files),
+      status
+    );
+    Object.assign(w, { el, title, chip, btnRestore, btnRestoreTo, selText, back, crumbs, search, side, grid, files, status, entries: [] });
+    return w;
+  }
+
+  function ensureWindows() {
+    const n = total();
+    for (let i = 0; i < n; i++) {
+      const near = i >= S.pos - 1 && i <= S.pos + 7;
+      if (near && !S.wins.has(i)) {
+        const w = makeWindow(i);
+        S.wins.set(i, w);
+        $('#windows').append(w.el);
+      } else if (!near && S.wins.has(i)) {
+        S.wins.get(i).el.remove();
+        S.wins.delete(i);
+      }
+    }
+    for (const [i, w] of [...S.wins]) if (i >= n) { w.el.remove(); S.wins.delete(i); }
+  }
+
+  function applyStack() {
+    for (const [i, w] of S.wins) {
+      const d = i - S.pos;
+      const s = w.el.style;
+      if (d < 0) {
+        s.transform = 'translateY(160px) scale(1.25)'; s.opacity = 0; s.filter = ''; s.zIndex = 50 + i;
+      } else if (d <= 5) {
+        s.transform = `translateY(${-28 * d}px) scale(${(1 - 0.05 * d).toFixed(3)})`;
+        s.opacity = (1 - 0.07 * d).toFixed(2);
+        s.filter = `brightness(${(1 - 0.09 * d).toFixed(2)})`;
+        s.zIndex = 100 - d;
+      } else {
+        s.transform = 'translateY(-168px) scale(.7)'; s.opacity = 0; s.filter = ''; s.zIndex = 1;
+      }
+      w.el.classList.toggle('front', d === 0);
+      w.el.setAttribute('aria-hidden', d === 0 ? 'false' : 'true');
+      w.el.inert = d !== 0;
+      w.chip.textContent = i === 0 ? 'Maintenant · état actuel du disque' : fullDate(snapAt(i).time);
+      w.title.textContent = rootObj() ? rootObj().label : '';
+    }
+  }
+
+  function crumbParts() {
+    return [{ label: rootObj().label, path: '' }].concat(
+      S.path.split('/').filter(Boolean).map((seg, i, arr) => ({ label: seg, path: arr.slice(0, i + 1).join('/') }))
+    );
+  }
+
+  function fillChrome(w) {
+    // fil d'Ariane
+    const parts = crumbParts();
+    const kids = [];
+    parts.forEach((p, i) => {
+      if (i) kids.push(h('span', { class: 'sp' }, '›'));
+      kids.push(h('button', { type: 'button', onclick: () => navigate(p.path) }, p.label));
+    });
+    w.crumbs.replaceChildren(...kids);
+    w.back.disabled = !S.path;
+    // barre latérale : dossiers sauvegardés
+    const side = [h('div', { class: 'h' }, 'Dossiers sauvegardés')];
+    for (const src of enabledSources()) {
+      side.push(h('button', { type: 'button', class: src.id === S.root ? 'on' : '', onclick: () => { S.root = src.id; S.path = ''; clearSel(true); reloadFront(); } }, src.label));
+    }
+    side.push(h('div', { class: 'h' }, 'Support'));
+    side.push(h('div', { class: 'usb' }, S.cfg.destPath ? `Lecteur ${S.cfg.destPath.slice(0, 2)}` : '—'));
+    w.side.replaceChildren(...side);
+    // boutons selon contexte
+    const live = w.idx === 0;
+    w.btnRestore.disabled = live || S.sel.size === 0;
+    w.btnRestoreTo.disabled = live || S.sel.size === 0;
+    w.selText.textContent = live
+      ? 'Remontez dans le temps pour restaurer'
+      : S.sel.size
+      ? `${S.sel.size} ${plural(S.sel.size, 'élément sélectionné', 'éléments sélectionnés')}`
+      : 'Aucune sélection';
+    if (w.search.value !== S.filter) w.search.value = S.filter;
+  }
+
+  function sortEntries(list) {
+    return list.slice().sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name, 'fr', { numeric: true, sensitivity: 'base' }) : a.isDir ? -1 : 1));
+  }
+
+  function iconFor(e) {
+    if (e.isDir) return h('span', { class: 'ico-folder', 'aria-hidden': 'true' }, h('i'), h('b'));
+    const ext = extOf(e.name);
+    if (IMG.has(ext)) {
+      const span = h('span', { class: 'ico-img', 'aria-hidden': 'true' });
+      return span;
+    }
+    const m = EXT[ext] || ['#5b6573', (ext || 'FIC').slice(0, 3).toUpperCase()];
+    return h('span', { class: 'ico-doc', style: `background:${m[0]}`, 'aria-hidden': 'true' }, m[1]);
+  }
+
+  function fillGrid(w) {
+    const live = w.idx === 0;
+    const list = sortEntries(w.entries).filter((e) => !S.filter || e.name.toLowerCase().includes(S.filter));
+    if (!list.length) {
+      w.grid.replaceChildren();
+      w.files.querySelector('.empty')?.remove();
+      w.files.append(h('div', { class: 'empty' }, w.entries.length ? 'Aucun résultat.' : live ? 'Ce dossier est vide.' : 'Ce dossier est vide, ou n’existait pas à cette date.'));
+    } else {
+      w.files.querySelector('.empty')?.remove();
+      w.grid.replaceChildren(
+        ...list.map((e) => {
+          const cell = h('button', {
+            type: 'button',
+            class: 'cell' + (S.sel.has(e.rel) ? ' sel' : ''),
+            title: e.isDir ? e.name : `${e.name}\n${fmtSize(e.size)} · ${fullDate(e.mtime)}`,
+            onclick: (ev) => { ev.stopPropagation(); select(e, ev.ctrlKey || ev.metaKey); },
+            ondblclick: () => { if (e.isDir) navigate(e.rel); },
+            oncontextmenu: (ev) => { ev.preventDefault(); ev.stopPropagation(); if (!S.sel.has(e.rel)) select(e, false); openMenu(ev); },
+          }, iconFor(e), h('span', { class: 'nm' }, e.name), !live && e.missingNow ? h('span', { class: 'tag' }, 'Supprimé depuis') : null);
+          if (!e.isDir && IMG.has(extOf(e.name))) loadThumb(w, e, cell.querySelector('.ico-img'));
+          return cell;
+        })
+      );
+    }
+    w.status.textContent = `${w.entries.length} ${plural(w.entries.length, 'élément', 'éléments')}` +
+      (!live && w.entries.some((e) => e.missingNow) ? ` · ${w.entries.filter((e) => e.missingNow).length} supprimé(s) depuis` : '');
+  }
+
+  async function loadThumb(w, e, node) {
+    const sid = snapAt(w.idx) ? snapAt(w.idx).id : null;
+    const key = `${sid}|${S.root}|${e.rel}`;
+    if (!S.thumbs.has(key)) S.thumbs.set(key, api.thumb({ snapshotId: sid, root: S.root, rel: e.rel }).catch(() => null));
+    const url = await S.thumbs.get(key);
+    if (url && node.isConnected) node.style.backgroundImage = `url("${url}")`;
+  }
+
+  function redrawFront() {
+    const w = S.wins.get(S.pos);
+    if (w) { fillChrome(w); fillGrid(w); }
+  }
+
+  async function reloadFront() {
+    const w = S.wins.get(S.pos);
+    if (!w || !rootObj()) return;
+    const token = (w.token = (w.token || 0) + 1);
+    const sid = snapAt(S.pos) ? snapAt(S.pos).id : null;
+    let entries = [];
+    try {
+      entries = await api.listDir({ snapshotId: sid, root: S.root, rel: S.path });
+    } catch (err) {
+      // Le plus souvent : la clé vient d'être retirée. On rafraîchit l'état au lieu d'afficher une erreur technique.
+      const r = await api.listSnapshots().catch(() => ({ online: false, snapshots: [] }));
+      if (!r.online) {
+        S.online = false;
+        renderStatus();
+        toast('Le support de sauvegarde a été retiré. Rebranchez la clé pour continuer à remonter dans le temps.', true);
+      } else toast('Lecture impossible : ' + (err.message || err), true);
+    }
+    if (token !== w.token) return;
+    w.entries = entries;
+    w.key = `${S.pos}|${S.root}|${S.path}`;
+    fillChrome(w);
+    fillGrid(w);
+  }
+
+  // ---------- Navigation dans le temps ----------
+  function setPos(n) {
+    n = Math.max(0, Math.min(total() - 1, n));
+    if (n === S.pos) return;
+    S.pos = n;
+    clearSel(true);
+    closeMenu();
+    ensureWindows();
+    applyStack();
+    const w = S.wins.get(S.pos);
+    if (w && w.key !== `${S.pos}|${S.root}|${S.path}`) reloadFront();
+    else redrawFront();
+    renderTimeline();
+    renderBar();
+  }
+
+  function navigate(path) {
+    S.path = path;
+    S.filter = '';
+    clearSel(true);
+    reloadFront();
+  }
+
+  function renderBar() {
+    $('#curdate').textContent = S.pos === 0 ? 'Maintenant' : fullDate(snapAt(S.pos).time);
+    const live = S.pos === 0;
+    $('#btn-restore').disabled = live || S.sel.size === 0;
+  }
+
+  function renderTimeline() {
+    const n = total();
+    const span = 448;
+    const spacing = n > 1 ? Math.min(64, span / (n - 1)) : 0;
+    const step = spacing ? Math.max(1, Math.ceil(26 / spacing)) : 1;
+    const line = $('#timeline-line');
+    line.style.height = Math.max(spacing * (n - 1), 2) + 'px';
+    line.style.top = 242 + span - spacing * (n - 1) + 'px';
+    const kids = [];
+    for (let i = 0; i < n; i++) {
+      const on = i === S.pos;
+      if (!on && i % step !== 0 && i !== n - 1) continue;
+      const mini = !on && spacing < 26 && i % step !== 0;
+      const label = i === 0 ? 'Maintenant' : tickLabel(snapAt(i).time);
+      kids.push(h('button', { type: 'button', class: (on ? 'on ' : '') + (mini ? 'mini' : ''), style: `top:${242 + span - i * spacing - 12}px`, 'aria-label': label, 'aria-current': on ? 'true' : null, onclick: () => setPos(i) }, h('span', { class: 't' }, label), h('span', { class: 'd' })));
+    }
+    $('#timeline').replaceChildren(...kids);
+    $('#btn-older').disabled = S.pos >= n - 1;
+    $('#btn-newer').disabled = S.pos <= 0;
+  }
+
+  // ---------- Sélection ----------
+  function select(e, additive) {
+    if (additive) {
+      if (S.sel.has(e.rel)) S.sel.delete(e.rel);
+      else S.sel.set(e.rel, e);
+    } else {
+      S.sel = new Map([[e.rel, e]]);
+    }
+    closeMenu();
+    redrawFront();
+    renderBar();
+  }
+  function clearSel(silent) {
+    if (!S.sel.size) return;
+    S.sel = new Map();
+    closeMenu();
+    if (!silent) redrawFront();
+    renderBar();
+  }
+
+  // ---------- Menu contextuel ----------
+  function closeMenu() {
+    $('#ctx').hidden = true;
+  }
+  function openMenu(ev) {
+    const live = S.pos === 0;
+    const ctx = $('#ctx');
+    const n = S.sel.size;
+    const kids = live
+      ? [h('div', { class: 'note' }, 'Remontez dans le temps pour restaurer ce qui a été supprimé ou déplacé.'),
+         h('button', { type: 'button', onclick: () => { closeMenu(); const e = [...S.sel.values()][0]; api.reveal({ root: S.root, rel: e.rel }); } }, 'Afficher dans l’Explorateur')]
+      : [h('button', { type: 'button', class: 'main', onclick: () => { closeMenu(); doRestore('original'); } }, n > 1 ? `Restaurer ${n} éléments` : 'Restaurer'),
+         h('button', { type: 'button', onclick: () => { closeMenu(); doRestore('dir'); } }, 'Restaurer vers…')];
+    ctx.replaceChildren(...kids);
+    const [x, y] = stageXY(ev);
+    ctx.style.left = Math.min(x, 1280 - 240) + 'px';
+    ctx.style.top = Math.min(y, 800 - 130) + 'px';
+    ctx.hidden = false;
+  }
+  document.addEventListener('click', closeMenu);
+
+  // ---------- Restauration ----------
+  async function doRestore(mode) {
+    if (S.pos === 0 || !S.sel.size || S.busy) return;
+    const snap = snapAt(S.pos);
+    const items = [...S.sel.values()].map((e) => ({ root: S.root, rel: e.rel }));
+    let target = { mode: 'original' };
+    if (mode === 'dir') {
+      const dir = await api.pickFolder({ title: 'Restaurer vers…' });
+      if (!dir) return;
+      target = { mode: 'dir', targetDir: dir };
+    }
+    try {
+      const pf = await api.restorePreflight({ snapshotId: snap.id, items, target });
+      let conflict = 'keep-both';
+      if (pf.conflicts > 0) {
+        conflict = await askConflict(pf);
+        if (!conflict) return;
+      }
+      S.busy = true;
+      toast('Restauration en cours…');
+      let r;
+      try {
+        r = await api.restore({ snapshotId: snap.id, items, target, conflict });
+      } catch (err) {
+        S.busy = false;
+        toast('Restauration impossible : le support de sauvegarde n’est plus accessible. Rebranchez la clé puis réessayez.', true);
+        await refreshSnaps();
+        return;
+      }
+      S.busy = false;
+      const done = r.restored + r.replaced + r.kept;
+      if (r.aborted) {
+        toast(`Restauration interrompue : la clé a été retirée (${done} ${plural(done, 'élément restauré', 'éléments restaurés')} avant l’interruption). Rebranchez-la et recommencez : les fichiers déjà restaurés seront ignorés.`, true);
+        await refreshSnaps();
+        return;
+      }
+      if (r.errors.length) toast(`${done} restauré(s), ${r.errors.length} en erreur (fichier verrouillé ou accès refusé).`, true);
+      else if (!done) toast('Rien à restaurer : les fichiers sont déjà identiques.');
+      else toast(`${done} ${plural(done, 'élément restauré', 'éléments restaurés')} ${mode === 'dir' ? 'dans le dossier choisi' : 'à leur emplacement d’origine'}.`);
+      if (done && mode === 'original') {
+        // retour au présent, comme Time Machine, pour voir le résultat
+        S.sel = new Map();
+        S.wins.forEach((w) => (w.key = ''));
+        setTimeout(() => setPos(0), 500);
+      } else {
+        clearSel();
+      }
+    } catch (err) {
+      S.busy = false;
+      toast('Restauration impossible : ' + (err.message || err), true);
+    }
+  }
+
+  function askConflict(pf) {
+    return new Promise((resolve) => {
+      const close = (v) => { $('#modal-host').replaceChildren(); resolve(v); };
+      const opt = (label, sub, v, primary) => h('button', { type: 'button', class: 'btn' + (primary ? ' primary' : ''), onclick: () => close(v), title: sub }, label);
+      $('#modal-host').replaceChildren(
+        h('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Fichiers déjà présents' },
+          h('div', { class: 'dlg', style: 'width:520px' },
+            h('h2', {}, 'Des fichiers existent déjà'),
+            h('p', {}, `${pf.conflicts} ${plural(pf.conflicts, 'fichier existe', 'fichiers existent')} déjà à cet emplacement avec un contenu différent. Que faire ?`),
+            h('div', { class: 'foot', style: 'flex-wrap:wrap' },
+              opt('Annuler', '', null),
+              opt('Ignorer', 'Ne pas toucher aux fichiers existants', 'skip'),
+              opt('Remplacer', 'Écraser par la version sauvegardée', 'replace'),
+              opt('Garder les deux', 'Restaurer sous un nom « (restauré …) »', 'keep-both', true)
+            )
+          )
+        )
+      );
+    });
+  }
+
+  // ---------- Sauvegarde ----------
+  function renderStatus(progress) {
+    const chip = $('#status-chip');
+    chip.className = S.online ? '' : 'off';
+    if (progress) {
+      const pct = progress.total ? Math.round((progress.done / progress.total) * 100) : 0;
+      chip.replaceChildren(h('span', { class: 'dot' }), progress.phase === 'scan' ? 'Analyse des dossiers…' : `Sauvegarde ${progress.done} / ${progress.total}`, h('span', { class: 'bar' }, h('i', { style: `width:${pct}%` })));
+      return;
+    }
+    const last = S.snaps[0];
+    chip.replaceChildren(h('span', { class: 'dot' }), S.online ? (last ? `Dernière sauvegarde : ${tickLabel(last.time)}` : 'Aucune sauvegarde pour l’instant') : 'Support de sauvegarde absent');
+    $('#btn-backup').disabled = !S.online || S.running;
+    const banner = $('#banner');
+    banner.hidden = S.online;
+    banner.textContent = `Aucun support externe détecté${S.cfg.destPath ? ' (lecteur ' + S.cfg.destPath.slice(0, 2) + ')' : ''} : la sauvegarde et la restauration sont impossibles. Branchez la clé USB ou le disque externe.`;
+  }
+
+  async function backupNow() {
+    S.running = true;
+    renderStatus({ phase: 'scan', done: 0, total: 0 });
+    const r = await api.backupNow();
+    S.running = false;
+    if (r && r.error) toast(r.error, true);
+    await refreshSnaps();
+    return r;
+  }
+
+  async function refreshSnaps() {
+    const r = await api.listSnapshots();
+    S.online = r.online;
+    S.snaps = r.snapshots;
+    if (S.pos >= total()) S.pos = total() - 1;
+    ensureWindows();
+    applyStack();
+    renderTimeline();
+    renderBar();
+    renderStatus();
+    const w = S.wins.get(S.pos);
+    if (w) await reloadFront();
+  }
+
+  function onEvent(m) {
+    if (m.type === 'progress') renderStatus(m);
+    else if (m.type === 'backup-done') {
+      S.running = false;
+      const open = m.skipped ? ` ${m.skipped} ${plural(m.skipped, 'fichier ouvert ou en cours d’écriture sera sauvegardé', 'fichiers ouverts ou en cours d’écriture seront sauvegardés')} au prochain passage.` : '';
+      if (m.changed) toast(`Sauvegarde terminée : ${m.added} nouveau(x), ${m.modified} modifié(s), ${m.deleted} supprimé(s).${open}`);
+      else if (m.skipped) toast(open.trim());
+      refreshSnaps();
+    } else if (m.type === 'state') {
+      if ('running' in m) { S.running = m.running; if (!m.running) renderStatus(); }
+      if ('online' in m) {
+        const was = S.online;
+        S.online = m.online;
+        if (was && !m.online) toast('Le support de sauvegarde a été débranché.', true);
+        else if (!was && m.online) toast('Support de sauvegarde détecté.');
+        refreshSnaps();
+      }
+      if (m.relocated) {
+        toast(`Clé retrouvée sur le lecteur ${m.relocated.slice(0, 2)} (la lettre avait changé).`);
+        api.getState().then((st) => { S.cfg = st.config; renderStatus(); });
+      }
+    } else if (m.type === 'purged') {
+      if (m.error) toast('Nettoyage automatique impossible : ' + m.error, true);
+      else if (m.deleted.length) {
+        toast(`Place libérée automatiquement : ${m.deleted.length} ${plural(m.deleted.length, 'ancienne sauvegarde supprimée', 'anciennes sauvegardes supprimées')} (${fmtSize(m.freedBytes)}).`);
+        refreshSnaps();
+      }
+    } else if (m.type === 'error') toast(m.message, true);
+  }
+
+  // ---------- Assistant / réglages ----------
+  async function openSetup(first) {
+    const st = await api.getState();
+    const cfg = JSON.parse(JSON.stringify(st.config));
+    cfg.retention = Object.assign({ mode: 'smart', maxAgeDays: 0 }, cfg.retention);
+    if (cfg.autoReclaim === undefined) cfg.autoReclaim = true;
+    cfg.wheelSens = Number(cfg.wheelSens) || 7;
+    let drives = await api.listDrives();
+    let space = null;
+    const spaceText = (r) =>
+      !r ? 'Calcul de l’espace utilisé…'
+        : r.error ? r.error
+        : `FilesTimer utilise ${fmtSize(r.usedBytes)} pour ${r.kept + r.deleted.length} ${plural(r.kept + r.deleted.length, 'sauvegarde', 'sauvegardes')}` + (r.totalBytes ? ` · ${fmtSize(r.freeBytes)} libres sur ${fmtSize(r.totalBytes)}` : '');
+    if (!first) api.purgePreview(cfg.retention).then((r) => { space = r; const el = $('#space-info'); if (el) el.textContent = spaceText(r); });
+    const sizeTxt = (d) => (d.size ? ` · ${fmtSize(d.free)} libres sur ${fmtSize(d.size)}` : '');
+    const draw = () => {
+      const pick = (d) => { cfg.destPath = d.path; draw(); };
+      const driveRows = drives.map((d) =>
+        h('div', { class: 'row' + (cfg.destPath === d.path ? ' on' : ''), role: 'radio', tabindex: 0, 'aria-checked': String(cfg.destPath === d.path), onclick: () => pick(d), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(d); } } },
+          h('b', {}, `Lecteur ${d.letter}`), h('span', { class: 'p' }, `${d.label}${d.fs ? ' · ' + d.fs : ''}`), h('small', {}, d.size ? `${fmtSize(d.free)} libres sur ${fmtSize(d.size)}` : '')));
+      const missing = cfg.destPath && !drives.some((d) => d.path === cfg.destPath);
+      const noDrive = h('div', { class: 'warn', role: 'alert' }, h('b', {}, 'Aucune clé USB ni disque externe détecté. '), 'La sauvegarde est impossible sans support externe : branchez-en un, il apparaîtra ici automatiquement.');
+      const srcRows = cfg.sources.map((s) =>
+        h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: s.enabled !== false, onchange: (e) => { s.enabled = e.target.checked; } }), h('span', {}, `${s.label} `), h('span', { class: 'p', style: 'color:#777;font-size:11.5px' }, s.path)));
+      const prog = h('div', { id: 'setup-prog', hidden: true }, h('div', { class: 'prog' }, h('i')), h('div', { id: 'setup-prog-t', style: 'font-size:12.5px;color:#555' }, ''));
+      const save = h('button', { type: 'button', class: 'btn primary', disabled: !drives.some((d) => d.path === cfg.destPath) || !cfg.sources.some((s) => s.enabled !== false), onclick: async () => {
+        save.disabled = true;
+        const saved = await api.saveConfig({ destPath: cfg.destPath, sources: cfg.sources, intervalMin: cfg.intervalMin, autoBackup: cfg.autoBackup, launchAtLogin: cfg.launchAtLogin, retention: cfg.retention, autoReclaim: cfg.autoReclaim, wheelSens: cfg.wheelSens });
+        if (saved && saved.error) { toast(saved.error, true); save.disabled = false; return; }
+        S.cfg = (await api.getState()).config;
+        if (!S.rootOk()) S.root = enabledSources()[0].id;
+        if (first) {
+          $('#setup-prog').hidden = false;
+          const off = api.onEvent((m) => {
+            if (m.type !== 'progress') return;
+            const pct = m.total ? Math.round((m.done / m.total) * 100) : 0;
+            $('#setup-prog .prog i').style.width = pct + '%';
+            $('#setup-prog-t').textContent = m.phase === 'scan' ? 'Analyse de vos dossiers…' : `Copie des fichiers : ${m.done} / ${m.total}`;
+          });
+          const r = await api.backupNow();
+          off();
+          if (r && r.error) { toast(r.error, true); save.disabled = false; return; }
+        }
+        $('#modal-host').replaceChildren();
+        await refreshSnaps();
+        if (first) toast('Première sauvegarde terminée. Utilisez la molette pour remonter dans le temps.');
+      } }, first ? 'Commencer la sauvegarde' : 'Enregistrer');
+      $('#modal-host').replaceChildren(
+        h('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Réglages de sauvegarde' },
+          h('div', { class: 'dlg', id: 'setup-dlg' },
+            h('h2', {}, first ? 'Bienvenue dans FilesTimer' : 'Réglages'),
+            h('p', {}, 'FilesTimer copie vos dossiers personnels sur un support externe et conserve chaque version : vous pourrez revenir dans le temps et récupérer ce qui a été supprimé ou déplacé.'),
+            h('h3', {}, '1. Sur quel lecteur sauvegarder ?'),
+            h('p', { style: 'font-size:12.5px;color:#666;margin:0 0 6px' }, 'Choisissez la lettre du lecteur externe (clé USB ou disque externe). Le disque de l’ordinateur n’est pas proposé : une sauvegarde au même endroit que les fichiers ne protège de rien.'),
+            ...(drives.length ? driveRows : [noDrive]),
+            missing && drives.length ? h('div', { class: 'warn' }, `Le lecteur ${cfg.destPath.slice(0, 2)} n’est pas branché. Choisissez un des lecteurs ci-dessus.`) : null,
+            h('h3', {}, '2. Quoi sauvegarder ?'),
+            ...srcRows,
+            h('button', { type: 'button', class: 'btn', onclick: async () => { const p = await api.pickFolder({ title: 'Ajouter un dossier à sauvegarder' }); if (p) { const base = p.split(/[\\/]/).filter(Boolean).pop() || 'Dossier'; cfg.sources.push({ id: 'custom' + Date.now().toString(36), label: base, path: p, enabled: true }); draw(); } } }, 'Ajouter un dossier…'),
+            h('h3', {}, '3. Quand ?'),
+            h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: cfg.autoBackup, onchange: (e) => { cfg.autoBackup = e.target.checked; } }), 'Sauvegarder automatiquement quand la clé USB est branchée'),
+            h('label', { class: 'chk' }, 'Toutes les ', h('select', { 'aria-label': 'Fréquence', onchange: (e) => { cfg.intervalMin = Number(e.target.value); } },
+              ...[[15, '15 minutes'], [30, '30 minutes'], [60, 'heure'], [240, '4 heures'], [1440, '24 heures']].map(([v, l]) => h('option', { value: v, selected: cfg.intervalMin === v }, l)))),
+            h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: cfg.launchAtLogin, onchange: (e) => { cfg.launchAtLogin = e.target.checked; } }), 'Démarrer FilesTimer avec Windows (en arrière-plan)'),
+            h('h3', {}, 'Défilement'),
+            h('label', { class: 'chk', style: 'display:flex;align-items:center;gap:10px' }, 'Sensibilité ', h('input', { type: 'range', min: 1, max: 10, step: 1, value: cfg.wheelSens, 'aria-label': 'Sensibilité du défilement', style: 'flex:1', oninput: (e) => { cfg.wheelSens = Number(e.target.value); S.cfg.wheelSens = cfg.wheelSens; $('#wheel-val').textContent = cfg.wheelSens; } }), h('b', { id: 'wheel-val' }, String(cfg.wheelSens))),
+            h('div', { class: 'p', style: 'font-size:12px;color:#666;margin:0 0 6px' }, 'Faites défiler au pavé tactile ou à la molette dans la zone ci-dessous : chaque « pas » correspond à un saut dans le temps. Trop de pas pour un petit geste : baissez la sensibilité. Pas assez : augmentez-la.'),
+            h('div', { id: 'wheel-test', tabindex: 0, style: 'border:1.5px dashed #9aa7bd;border-radius:10px;padding:12px;text-align:center;color:#445;cursor:ns-resize;user-select:none' },
+              h('div', {}, 'Zone de test — défilez ici'),
+              h('div', { style: 'height:8px;background:#e3e8f1;border-radius:4px;margin:8px 0;overflow:hidden' }, h('i', { id: 'wheel-bar', style: 'display:block;height:100%;width:0;background:#268cff' })),
+              h('div', { id: 'wheel-count' }, 'Pas détectés : 0')),
+            h('h3', {}, '4. Conservation et espace'),
+            h('label', { class: 'chk' }, 'Conserver ', h('select', { 'aria-label': 'Politique de conservation', onchange: (e) => { cfg.retention.mode = e.target.value; } },
+              h('option', { value: 'smart', selected: cfg.retention.mode === 'smart' }, 'intelligemment (recommandé)'),
+              h('option', { value: 'keep-all', selected: cfg.retention.mode === 'keep-all' }, 'toutes les sauvegardes'))),
+            h('div', { class: 'p', style: 'font-size:12px;color:#666;line-height:1.4;margin:0 0 6px' }, 'Intelligent : toutes les sauvegardes des dernières 24 h, puis une par jour pendant un mois, une par semaine pendant un an, puis une par mois. Vos fichiers restent récupérables ; seules les sauvegardes intermédiaires disparaissent.'),
+            h('label', { class: 'chk' }, 'Supprimer les sauvegardes de plus de ', h('select', { 'aria-label': 'Âge maximal', onchange: (e) => { cfg.retention.maxAgeDays = Number(e.target.value); } },
+              ...[[0, 'jamais (tant que la place suffit)'], [365, '1 an'], [730, '2 ans'], [1825, '5 ans']].map(([v, l]) => h('option', { value: v, selected: cfg.retention.maxAgeDays === v }, l)))),
+            h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: cfg.autoReclaim, onchange: (e) => { cfg.autoReclaim = e.target.checked; } }), 'Libérer de la place automatiquement quand la clé est presque pleine (supprime les plus anciennes sauvegardes)'),
+            first ? null : h('div', { style: 'display:flex;align-items:center;gap:12px;margin-top:6px' },
+              h('button', { type: 'button', class: 'btn', onclick: () => openPurge(cfg.retention) }, 'Nettoyer maintenant…'),
+              h('span', { id: 'space-info', style: 'font-size:12px;color:#555' }, spaceText(space))),
+            prog,
+            h('div', { class: 'foot' }, first ? null : h('button', { type: 'button', class: 'btn', onclick: () => $('#modal-host').replaceChildren() }, 'Annuler'), save)
+          )
+        )
+      );
+    };
+    const sig = (l) => l.map((d) => d.path).join('|');
+    const autoPick = () => { if (!drives.some((d) => d.path === cfg.destPath) && drives.length === 1) cfg.destPath = drives[0].path; };
+    autoPick();
+    draw();
+    S.cfg.wheelSens = cfg.wheelSens;
+    // Zone de test du défilement (elle survit aux redessins de la fenêtre : délégation sur le conteneur).
+    let tested = 0;
+    S.testStepper = createStepper(
+      () => { tested++; const c = $('#wheel-count'); if (c) c.textContent = `Pas détectés : ${tested}`; },
+      (v) => { const b = $('#wheel-bar'); if (b) b.style.width = Math.round(v * 100) + '%'; }
+    );
+    // Détecte le branchement / débranchement d'une clé pendant que la fenêtre est ouverte.
+    const poll = setInterval(async () => {
+      const dlg = $('#setup-dlg');
+      if (!dlg) return clearInterval(poll);
+      const prog = $('#setup-prog');
+      if (prog && !prog.hidden) return;
+      const next = await api.listDrives();
+      if (sig(next) === sig(drives)) return;
+      const top = dlg.scrollTop;
+      drives = next;
+      autoPick();
+      draw();
+      const d2 = $('#setup-dlg');
+      if (d2) d2.scrollTop = top;
+    }, 3000);
+  }
+
+  // ---------- Purge ----------
+  async function openPurge(policy) {
+    const close = () => ov.remove();
+    const body = h('div', { class: 'dlg', style: 'width:520px' }, h('h2', {}, 'Nettoyer les anciennes sauvegardes'), h('p', {}, 'Calcul en cours…'));
+    const ov = h('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Nettoyage des sauvegardes' }, body);
+    $('#modal-host').append(ov);
+    const r = await api.purgePreview(policy);
+    const foot = (...b) => h('div', { class: 'foot' }, ...b);
+    const btnClose = (label) => h('button', { type: 'button', class: 'btn', onclick: close }, label);
+    if (r.error) return body.replaceChildren(h('h2', {}, 'Nettoyage impossible'), h('p', {}, r.error), foot(btnClose('Fermer')));
+    if (!r.deleted.length) {
+      return body.replaceChildren(h('h2', {}, 'Rien à nettoyer'), h('p', {}, `Les ${r.kept} sauvegardes respectent la politique choisie. FilesTimer utilise ${fmtSize(r.usedBytes)}.`), foot(btnClose('Fermer')));
+    }
+    const times = r.deleted.map((d) => d.time);
+    const go = h('button', { type: 'button', class: 'btn danger', onclick: async () => {
+      go.disabled = true;
+      go.textContent = 'Suppression…';
+      const res = await api.purgeRun(policy);
+      close();
+      if (res.error) toast(res.error, true);
+      else toast(`Nettoyage terminé : ${res.deleted.length} ${plural(res.deleted.length, 'sauvegarde supprimée', 'sauvegardes supprimées')}, ${fmtSize(res.freedBytes)} libérés.`);
+      await refreshSnaps();
+      const el = $('#space-info');
+      if (el) el.textContent = 'Espace mis à jour.';
+    } }, 'Supprimer définitivement');
+    body.replaceChildren(
+      h('h2', {}, 'Nettoyer les anciennes sauvegardes'),
+      h('p', {}, `${r.deleted.length} ${plural(r.deleted.length, 'sauvegarde sera supprimée', 'sauvegardes seront supprimées')} définitivement (du ${fullDate(Math.min(...times))} au ${fullDate(Math.max(...times))}). ${fmtSize(r.freedBytes)} seront libérés et ${r.kept} ${plural(r.kept, 'sauvegarde restera', 'sauvegardes resteront')}.`),
+      h('p', {}, 'Cette action est irréversible : les fichiers qui n’existent que dans ces sauvegardes ne pourront plus être restaurés.'),
+      foot(btnClose('Annuler'), go)
+    );
+  }
+  S.rootOk = () => enabledSources().some((s) => s.id === S.root);
+
+
+  // ---------- Décors (fonds d'écran) ----------
+  const builtinUrl = (file) => `url("../../assets/skins/${file}")`;
+  async function applySkin(list) {
+    const info = list || (await api.skins());
+    S.skinInfo = info;
+    let cur = info.skins.find((x) => x.id === info.current) || info.skins.find((x) => x.id === 'aurore') || info.skins[0];
+    const bg = $('#bg');
+    if (cur && cur.custom) {
+      try { bg.style.backgroundImage = `url("${await api.skinImage(cur.id)}")`; } catch { cur = info.skins[0]; }
+    }
+    if (cur && !cur.custom) bg.style.backgroundImage = builtinUrl(cur.file);
+    bg.style.setProperty('--dim', String((info.dim || 0) / 100));
+    $('#skins').replaceChildren(
+      h('div', { class: 'label' }, 'Décor'),
+      h('button', { type: 'button', class: 'skin-btn', onclick: openSkins, title: 'Changer le décor ou ajouter votre image' }, cur ? cur.label : 'Décor', h('span', { class: 'chev', 'aria-hidden': 'true' }, '▾'))
+    );
+  }
+
+  async function openSkins() {
+    let info = await api.skins();
+    const close = () => ov.remove();
+    const grid = h('div', { class: 'skin-grid' });
+    const dimVal = h('b', {}, `${info.dim || 0} %`);
+    const pick = async (sk) => {
+      const r = await api.skinSet(sk.id);
+      if (r && r.error) return toast(r.error, true);
+      info = await api.skins();
+      await applySkin(info);
+      draw();
+    };
+    const draw = () => {
+      const tiles = info.skins.map((sk) => {
+        const img = h('div', { class: 'thumb' });
+        if (sk.custom) api.skinThumb(sk.id).then((u) => { if (u) img.style.backgroundImage = `url("${u}")`; });
+        else img.style.backgroundImage = `url("../../assets/skins/thumbs/${sk.id}.jpg")`;
+        return h('div', { class: 'tile' + (sk.id === info.current ? ' on' : ''), role: 'button', tabindex: 0, 'aria-label': 'Décor ' + sk.label, onclick: () => pick(sk), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(sk); } } },
+          img, h('span', {}, sk.label),
+          sk.custom ? h('button', { type: 'button', class: 'del', title: 'Supprimer cette image', 'aria-label': 'Supprimer ' + sk.label, onclick: async (e) => {
+            e.stopPropagation();
+            const r = await api.skinRemove(sk.id);
+            if (r && r.error) return toast(r.error, true);
+            info = await api.skins();
+            await applySkin(info);
+            draw();
+          } }, '✕') : null);
+      });
+      tiles.push(h('div', { class: 'tile add', role: 'button', tabindex: 0, onclick: addOwn, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); addOwn(); } } }, h('div', { class: 'thumb plus' }, '+'), h('span', {}, 'Mon image…')));
+      grid.replaceChildren(...tiles);
+    };
+    const addOwn = async () => {
+      const r = await api.skinAdd();
+      if (r.canceled) return;
+      if (r.error) return toast(r.error, true);
+      info = await api.skins();
+      await applySkin(info);
+      draw();
+    };
+    const dim = h('input', { type: 'range', min: 0, max: 70, step: 5, value: info.dim || 0, 'aria-label': 'Assombrir le fond', oninput: (e) => { dimVal.textContent = `${e.target.value} %`; $('#bg').style.setProperty('--dim', String(e.target.value / 100)); }, onchange: async (e) => { await api.saveConfig({ skinDim: Number(e.target.value) }); } });
+    const ov = h('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Choisir le décor', onclick: (e) => { if (e.target === ov) close(); } },
+      h('div', { class: 'dlg', style: 'width:760px' },
+        h('h2', {}, 'Décor'),
+        h('p', {}, 'Choisissez un fond d’écran, ou ajoutez votre propre image (JPG, PNG ou BMP, au moins 800 × 450 px). Elle est copiée dans l’application : le fichier d’origine peut être déplacé.'),
+        grid,
+        h('label', { class: 'chk', style: 'display:flex;align-items:center;gap:10px;margin-top:10px' }, 'Assombrir le fond ', dim, dimVal),
+        h('div', { class: 'foot' }, h('button', { type: 'button', class: 'btn primary', onclick: close }, 'Terminer'))));
+    $('#modal-host').append(ov);
+    draw();
+  }
+
+  // ---------- Démarrage ----------
+  async function boot() {
+    fit();
+    const st = await api.getState();
+    S.cfg = st.config;
+    S.online = st.online;
+    S.running = st.running;
+    await applySkin();
+
+    $('#btn-close').onclick = () => api.close();
+    $('#btn-older').onclick = () => setPos(S.pos + 1);
+    $('#btn-newer').onclick = () => setPos(S.pos - 1);
+    $('#btn-cancel').onclick = () => { clearSel(); setPos(0); };
+    $('#btn-restore').onclick = () => doRestore('original');
+    $('#btn-backup').onclick = () => backupNow();
+    $('#btn-settings').onclick = () => openSetup(false);
+
+    // Molette vers l'avant (deltaY < 0) = remonter dans le temps.
+    // Molette de souris : un cran = un pas. Pavé tactile : le défilement est continu et prolongé par
+    // l'inertie ; on accumule jusqu'à un seuil (réglable), puis on verrouille jusqu'à la fin du geste.
+    document.addEventListener('wheel', (e) => {
+      const scrollable = e.target.closest && e.target.closest('.files');
+      if (document.querySelector('.overlay') || (scrollable && scrollable.scrollHeight > scrollable.clientHeight + 4 && e.target.closest('.win.front'))) return;
+      mainStepper(e);
+    }, { passive: true });
+    // Zone de test des réglages : mêmes règles que le défilement réel.
+    $('#modal-host').addEventListener('wheel', (e) => {
+      if (e.target.closest && e.target.closest('#wheel-test') && S.testStepper) { e.preventDefault(); S.testStepper(e); }
+    }, { passive: false });
+    document.addEventListener('keydown', (e) => {
+      if (document.querySelector('.overlay') || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+      if (e.key === 'ArrowUp') { e.preventDefault(); setPos(S.pos + 1); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); setPos(S.pos - 1); }
+      else if (e.key === 'Escape') { closeMenu(); clearSel(); }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        const w = S.wins.get(S.pos);
+        if (w) { S.sel = new Map(w.entries.map((x) => [x.rel, x])); redrawFront(); renderBar(); }
+      }
+    });
+    api.onEvent(onEvent);
+
+    if (!st.configured) {
+      ensureWindows(); applyStack(); renderTimeline(); renderBar(); renderStatus();
+      openSetup(true);
+      return;
+    }
+    if (!S.rootOk()) S.root = enabledSources()[0].id;
+    await refreshSnaps();
+  }
+  boot().catch((e) => { console.error(e); document.body.append(h('pre', { style: 'position:fixed;top:40px;left:20px;color:#f88;z-index:999' }, String(e && e.stack || e))); });
+})();

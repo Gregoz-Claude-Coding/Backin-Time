@@ -1,0 +1,265 @@
+'use strict';
+/**
+ * Dépôt de sauvegarde sur le support (clé USB).
+ *
+ *   <dest>/FilesTimer/
+ *     objects/ab/abcdef…        contenu des fichiers, nommé par son SHA-256
+ *     snapshots/<id>.json.gz    manifeste complet d'un instantané
+ *     snapshots/<id>.meta.json  résumé léger (liste rapide)
+ *     tmp/                      écritures en cours
+ *
+ * Aucune dépendance au système de fichiers (pas de hard links) : fonctionne
+ * sur FAT32, exFAT et NTFS.
+ */
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const crypto = require('crypto');
+const zlib = require('zlib');
+const { pipeline } = require('stream/promises');
+const { Transform } = require('stream');
+const os = require('os');
+const { promisify } = require('util');
+
+const gzip = promisify(zlib.gzip);
+const gunzip = promisify(zlib.gunzip);
+
+const ROOT_DIR = 'FilesTimer';
+const FORMAT = 1;
+
+const SMALL_FILE = 1024 * 1024; // en dessous : lecture directe, sans flux
+const GONE_MSG = 'Le support de sauvegarde a été retiré pendant l\'opération. Rebranchez-le : la sauvegarde reprendra automatiquement.';
+const heldLocks = new Set(); // supports verrouillés par ce processus
+
+function goneError() {
+  const e = new Error(GONE_MSG);
+  e.code = 'SUPPORT_RETIRE';
+  return e;
+}
+
+class Store {
+  constructor(dest) {
+    this.dest = dest;
+    this.base = path.join(dest, ROOT_DIR);
+    this.objectsDir = path.join(this.base, 'objects');
+    this.snapsDir = path.join(this.base, 'snapshots');
+    this.tmpDir = path.join(this.base, 'tmp');
+    this._cache = new Map();
+    this._dirs = new Set(); // dossiers d'objets déjà créés (évite un mkdir par fichier)
+    this._claimed = new Set(); // objets en cours d'écriture par cette instance
+  }
+
+  async init() {
+    await fsp.mkdir(this.objectsDir, { recursive: true });
+    await fsp.mkdir(this.snapsDir, { recursive: true });
+    await fsp.mkdir(this.tmpDir, { recursive: true });
+    const metaFile = path.join(this.base, 'store.json');
+    try {
+      const m = JSON.parse(await fsp.readFile(metaFile, 'utf8'));
+      if (m.format > FORMAT) throw new Error('Sauvegarde créée par une version plus récente de FilesTimer.');
+    } catch (e) {
+      if (e.code !== 'ENOENT') {
+        if (e instanceof SyntaxError) {
+          /* fichier illisible : on le réécrit */
+        } else throw e;
+      }
+      await fsp.writeFile(metaFile, JSON.stringify({ format: FORMAT, createdAt: Date.now() }));
+    }
+    // nettoyage des restes d'une sauvegarde interrompue
+    for (const f of await fsp.readdir(this.tmpDir).catch(() => [])) {
+      await fsp.rm(path.join(this.tmpDir, f), { force: true }).catch(() => {});
+    }
+  }
+
+
+  /**
+   * Verrou exclusif sur le support : une seule opération d'écriture
+   * (sauvegarde ou purge) à la fois. Un verrou laissé par un processus mort
+   * de cette machine, ou vieux de plus de 12 h, est repris.
+   * @returns {Promise<() => Promise<void>>} fonction de libération
+   */
+  async acquireLock(kind) {
+    await fsp.mkdir(this.base, { recursive: true });
+    const file = path.join(this.base, 'lock');
+    const body = JSON.stringify({ pid: process.pid, host: os.hostname(), kind, time: Date.now() });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await fsp.writeFile(file, body, { flag: 'wx' });
+        heldLocks.add(file);
+        return async () => {
+          heldLocks.delete(file);
+          await fsp.rm(file, { force: true }).catch(() => {});
+        };
+      } catch (e) {
+        if (e.code !== 'EEXIST') throw e;
+        let stale = false;
+        try {
+          const cur = JSON.parse(await fsp.readFile(file, 'utf8'));
+          if (Date.now() - cur.time > 12 * 3600e3) stale = true;
+          // Verrou à notre nom mais que nous ne tenons plus : reste d'un retrait brutal de la clé.
+          else if (cur.pid === process.pid && cur.host === os.hostname() && !heldLocks.has(file)) stale = true;
+          else if (cur.host === os.hostname()) {
+            try {
+              process.kill(cur.pid, 0);
+            } catch (err) {
+              if (err.code === 'ESRCH') stale = true;
+            }
+          }
+        } catch {
+          stale = true; // verrou illisible
+        }
+        if (!stale) break;
+        await fsp.rm(file, { force: true }).catch(() => {});
+      }
+    }
+    throw new Error('Une autre opération FilesTimer est en cours sur ce support.');
+  }
+
+  /**
+   * Le support est-il présent ? Si `expectDev` est fourni (numéro de série du volume),
+   * une autre clé qui aurait récupéré la même lettre n'est pas prise pour la bonne.
+   */
+  async isOnline(expectDev) {
+    try {
+      const st = await fsp.stat(this.dest, { bigint: true });
+      if (expectDev && String(st.dev) !== String(expectDev)) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  objectPath(hash) {
+    return path.join(this.objectsDir, hash.slice(0, 2), hash);
+  }
+
+  /** L'objet existe-t-il (et, si `size` est donné, a-t-il la bonne taille : un objet tronqué par un retrait brutal est refusé) ? */
+  async hasObject(hash, size) {
+    try {
+      const st = await fsp.stat(this.objectPath(hash));
+      return size === undefined || st.size === size;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Copie un fichier source dans le dépôt en une seule lecture (hash + copie).
+   * @returns {{hash:string,size:number,mtimeMs:number,isNew:boolean}}
+   */
+  async putFile(srcPath) {
+    const st0 = await fsp.stat(srcPath);
+    const tmp = path.join(this.tmpDir, crypto.randomUUID());
+    let size = 0;
+    let h;
+    try {
+      if (st0.size <= SMALL_FILE) {
+        // Petit fichier : lecture et écriture directes (bien moins coûteux qu'un flux).
+        const buf = await fsp.readFile(srcPath);
+        size = buf.length;
+        h = crypto.createHash('sha256').update(buf).digest('hex');
+        await fsp.writeFile(tmp, buf);
+      } else {
+        const hash = crypto.createHash('sha256');
+        const tap = new Transform({
+          transform(chunk, _enc, cb) {
+            hash.update(chunk);
+            size += chunk.length;
+            cb(null, chunk);
+          },
+        });
+        await pipeline(fs.createReadStream(srcPath), tap, fs.createWriteStream(tmp));
+        h = hash.digest('hex');
+      }
+    } catch (e) {
+      await fsp.rm(tmp, { force: true }).catch(() => {});
+      throw e;
+    }
+    const final = this.objectPath(h);
+    let isNew = false;
+    // Réservation synchrone : deux fichiers identiques traités en parallèle
+    // n'écrivent (et ne comptent) l'objet qu'une seule fois.
+    if (this._claimed.has(h)) {
+      await fsp.rm(tmp, { force: true });
+    } else {
+      this._claimed.add(h);
+      try {
+        if (await this.hasObject(h, size)) {
+          await fsp.rm(tmp, { force: true });
+        } else {
+          const dir = path.dirname(final);
+          if (!this._dirs.has(dir)) {
+            await fsp.mkdir(dir, { recursive: true });
+            this._dirs.add(dir);
+          }
+          if (await fsp.access(final).then(() => true, () => false)) await fsp.rm(final, { force: true }).catch(() => {}); // objet existant mais tronqué
+          try {
+            await fsp.rename(tmp, final);
+            isNew = true;
+          } catch (e) {
+            // Windows refuse de renommer sur un fichier existant : si l'objet
+            // est apparu entre-temps, c'est bon.
+            if (await this.hasObject(h, size)) await fsp.rm(tmp, { force: true });
+            else throw e;
+          }
+        }
+      } catch (e) {
+        this._claimed.delete(h);
+        await fsp.rm(tmp, { force: true }).catch(() => {});
+        throw e;
+      }
+    }
+    return { hash: h, size, mtimeMs: st0.mtimeMs, isNew };
+  }
+
+  async writeSnapshot(manifest, meta) {
+    const id = manifest.id;
+    const gz = await gzip(Buffer.from(JSON.stringify(manifest)));
+    const tmp = path.join(this.tmpDir, 'snap-' + id);
+    await fsp.writeFile(tmp, gz);
+    await fsp.rename(tmp, path.join(this.snapsDir, id + '.json.gz'));
+    const mtmp = path.join(this.tmpDir, 'meta-' + id);
+    await fsp.writeFile(mtmp, JSON.stringify(meta));
+    await fsp.rename(mtmp, path.join(this.snapsDir, id + '.meta.json'));
+    this._cache.set(id, manifest);
+  }
+
+  /** Instantanés du plus récent au plus ancien. */
+  async listSnapshots() {
+    let files;
+    try {
+      files = await fsp.readdir(this.snapsDir);
+    } catch {
+      return [];
+    }
+    const metas = [];
+    for (const f of files) {
+      if (!f.endsWith('.meta.json')) continue;
+      try {
+        const meta = JSON.parse(await fsp.readFile(path.join(this.snapsDir, f), 'utf8'));
+        await fsp.access(path.join(this.snapsDir, meta.id + '.json.gz')); // sans manifest, inutilisable
+        metas.push(meta);
+      } catch {
+        /* meta corrompue : ignorée */
+      }
+    }
+    return metas.sort((a, b) => b.time - a.time);
+  }
+
+  async loadManifest(id) {
+    if (this._cache.has(id)) {
+      const m = this._cache.get(id);
+      this._cache.delete(id);
+      this._cache.set(id, m);
+      return m;
+    }
+    if (!/^[\w.-]+$/.test(id)) throw new Error('Identifiant d\'instantané invalide');
+    const raw = await fsp.readFile(path.join(this.snapsDir, id + '.json.gz'));
+    const m = JSON.parse((await gunzip(raw)).toString('utf8'));
+    this._cache.set(id, m);
+    while (this._cache.size > 3) this._cache.delete(this._cache.keys().next().value);
+    return m;
+  }
+}
+
+module.exports = { Store, ROOT_DIR, FORMAT, goneError };

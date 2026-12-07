@@ -1,0 +1,436 @@
+'use strict';
+const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, Notification } = require('electron');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { Config } = require('./config');
+const { Scheduler } = require('./scheduler');
+const { listRemovableDrives } = require('./drives');
+const engine = require('../engine');
+const { Skins } = require('./skins');
+
+const ICONS = path.join(__dirname, '..', '..', 'assets', 'icons');
+const ICON = path.join(ICONS, 'app.png');
+const trayImg = (n) => nativeImage.createFromPath(path.join(ICONS, n + '.png'));
+let trayIcons = null;
+const trayState = { online: false, running: false };
+let spinTimer = null;
+let spinFrame = 0;
+let spinSince = 0;
+let spinStopTimer = null;
+const MIN_SPIN_MS = 3000; // l'animation reste visible même si la sauvegarde est instantanée
+let win = null;
+let tray = null;
+let skins = null;
+let notifiedTray = false;
+let quitting = false;
+let config;
+let scheduler;
+let store = null;
+let storeDest = '';
+
+function getStore() {
+  const c = config.get();
+  if (!store || storeDest !== c.destPath) {
+    storeDest = c.destPath;
+    store = new engine.Store(c.destPath);
+  }
+  return store;
+}
+
+function send(msg) {
+  if (win && !win.isDestroyed()) win.webContents.send('app:event', msg);
+}
+
+function defaultSources() {
+  const mk = (id, label, name) => {
+    try {
+      return { id, label, path: app.getPath(name), enabled: id !== 'videos' && id !== 'music' };
+    } catch {
+      return null;
+    }
+  };
+  return [
+    mk('desktop', 'Bureau', 'desktop'),
+    mk('documents', 'Documents', 'documents'),
+    mk('downloads', 'Téléchargements', 'downloads'),
+    mk('pictures', 'Images', 'pictures'),
+    mk('videos', 'Vidéos', 'videos'),
+    mk('music', 'Musique', 'music'),
+  ].filter(Boolean);
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1360,
+    height: 860,
+    minWidth: 960,
+    minHeight: 620,
+    frame: false,
+    fullscreen: true, // application immersive : plein écran
+    backgroundColor: '#000000',
+    title: 'FilesTimer',
+    icon: fs.existsSync(ICON) ? ICON : undefined,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  win.setMenuBarVisibility(false);
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  win.once('ready-to-show', () => win.show());
+  // Aucune navigation externe depuis l'interface.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  // La croix ferme réellement la fenêtre (le moteur de rendu est détruit : ~0 Mo et 0 % CPU),
+  // mais l'application reste en tâche de fond avec son icône dans la zone de notification.
+  // Sans icône de notification, on ne détruit pas la fenêtre : on la réduit (sinon plus aucun moyen de la rouvrir).
+  win.on('close', (e) => {
+    if (!quitting && !tray && config.isConfigured()) {
+      e.preventDefault();
+      win.minimize();
+    }
+  });
+  win.on('closed', () => {
+    win = null;
+    if (!quitting && tray && config.isConfigured() && !notifiedTray) {
+      notifiedTray = true;
+      tray.displayBalloon && tray.displayBalloon({ title: 'FilesTimer', content: 'FilesTimer continue à sauvegarder en arrière-plan. Clic droit sur l\'icône pour quitter.', iconType: 'info' });
+    }
+  });
+}
+
+function showWindow() {
+  if (!win) createWindow();
+  else {
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  }
+}
+
+function createTray() {
+  trayIcons = { idle: trayImg('tray-idle'), off: trayImg('tray-off'), sync: Array.from({ length: 12 }, (_, i) => trayImg('tray-sync-' + String(i).padStart(2, '0'))) };
+  if (trayIcons.off.isEmpty()) return console.error('Icônes de la zone de notification introuvables');
+  try {
+    tray = new Tray(trayIcons.off);
+  } catch (e) {
+    console.error('Tray', e);
+    return;
+  }
+  updateTray();
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Ouvrir FilesTimer', click: showWindow },
+      {
+        label: 'Sauvegarder maintenant',
+        click: () => manualBackup().catch((e) => send({ type: 'error', message: e.message })),
+      },
+      { type: 'separator' },
+      {
+        label: 'Quitter FilesTimer (arrête les sauvegardes)',
+        click: () => {
+          quitting = true;
+          app.quit();
+        },
+      },
+    ])
+  );
+  // Un clic ouvre la fenêtre ; un double-clic lance une sauvegarde (avec notification de confirmation).
+  let clickTimer = null;
+  tray.on('click', () => {
+    clearTimeout(clickTimer);
+    clickTimer = setTimeout(showWindow, 350);
+  });
+  tray.on('double-click', () => {
+    clearTimeout(clickTimer);
+    manualBackup().catch((e) => send({ type: 'error', message: e.message }));
+  });
+}
+
+function setRunning(on) {
+  if (on) {
+    clearTimeout(spinStopTimer);
+    spinStopTimer = null;
+    if (!trayState.running) spinSince = Date.now();
+    trayState.running = true;
+  } else if (trayState.running && !spinStopTimer) {
+    const left = MIN_SPIN_MS - (Date.now() - spinSince);
+    if (left <= 0) trayState.running = false;
+    else
+      spinStopTimer = setTimeout(() => {
+        spinStopTimer = null;
+        trayState.running = false;
+        updateTray();
+      }, left);
+  }
+}
+
+function toast(title, body) {
+  try {
+    if (Notification.isSupported()) new Notification({ title, body, icon: ICON, silent: true }).show();
+  } catch {
+    /* notifications indisponibles : sans importance */
+  }
+}
+
+/** Sauvegarde demandée par l'utilisateur : notification de début et de fin, même s'il n'y a rien de neuf. */
+async function manualBackup() {
+  toast('FilesTimer', 'Sauvegarde en cours…');
+  try {
+    const r = await scheduler.backupNow();
+    if (r && r.busy) return r;
+    const n = r.skipped ? ` ${r.skipped} fichier(s) ouvert(s) seront repris au prochain passage.` : '';
+    if (r.changed) toast('Sauvegarde terminée', `${r.added} nouveau(x), ${r.modified} modifié(s), ${r.deleted} supprimé(s).${n}`);
+    else toast('Tout est à jour', `Aucun changement depuis la dernière sauvegarde.${n}`);
+    return r;
+  } catch (e) {
+    toast('Sauvegarde impossible', e.message);
+    throw e;
+  }
+}
+
+/** Icône de zone de notification : grise sans support, en couleur au repos, flèche tournante pendant la sauvegarde. */
+function updateTray() {
+  if (!tray || !trayIcons) return;
+  if (trayState.running) {
+    tray.setToolTip('FilesTimer — sauvegarde en cours…');
+    if (!spinTimer) {
+      spinTimer = setInterval(() => {
+        spinFrame = (spinFrame + 1) % trayIcons.sync.length;
+        tray.setImage(trayIcons.sync[spinFrame]);
+      }, 110);
+      tray.setImage(trayIcons.sync[0]);
+    }
+    return;
+  }
+  if (spinTimer) {
+    clearInterval(spinTimer);
+    spinTimer = null;
+  }
+  if (trayState.online) {
+    tray.setImage(trayIcons.idle);
+    tray.setToolTip('FilesTimer — protégé · double-clic : sauvegarder maintenant');
+  } else {
+    tray.setImage(trayIcons.off);
+    tray.setToolTip('FilesTimer — aucun support externe : sauvegarde impossible');
+  }
+}
+
+function guardRoot(root) {
+  const src = config.get().sources.find((s) => s.id === root);
+  if (!src) throw new Error('Dossier inconnu');
+  return src;
+}
+
+function registerIpc() {
+  ipcMain.handle('state:get', async () => {
+    const c = config.get();
+    if (!c.sources.length) c.sources = defaultSources();
+    const online = c.destPath ? await getStore().isOnline(config.get().destDev) : false;
+    return {
+      config: c,
+      configured: config.isConfigured(),
+      online,
+      running: scheduler.running,
+      version: app.getVersion(),
+      platform: process.platform,
+    };
+  });
+
+  ipcMain.handle('drives:list', () => listRemovableDrives());
+
+  ipcMain.handle('dialog:pickFolder', async (_e, opts = {}) => {
+    const r = await dialog.showOpenDialog(win, {
+      title: opts.title || 'Choisir un dossier',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    return r.canceled ? null : r.filePaths[0];
+  });
+
+  ipcMain.handle('config:save', (_e, patch) => {
+    const allowed = {};
+    for (const k of ['destPath', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens', 'skinDim']) if (k in patch) allowed[k] = patch[k];
+    if ('destPath' in allowed) {
+      const m = /^([a-zA-Z]):/.exec(String(allowed.destPath || ''));
+      if (process.platform === 'win32') {
+        if (!m) return { error: 'Choisissez la lettre d\'un lecteur externe (clé USB ou disque externe).' };
+        if ((process.env.SystemDrive || 'C:').toUpperCase() === m[1].toUpperCase() + ':') return { error: 'Le disque système ne peut pas servir de support de sauvegarde : branchez une clé USB ou un disque externe.' };
+      }
+      allowed.destPath = m ? m[1].toUpperCase() + ':\\' : String(allowed.destPath || '');
+      try { allowed.destDev = String(fs.statSync(allowed.destPath, { bigint: true }).dev); } catch { return { error: 'Ce lecteur est introuvable. Branchez la clé USB puis réessayez.' }; }
+    }
+    const c = config.set(allowed);
+    store = null;
+    if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!c.launchAtLogin, args: ['--hidden'] });
+    return c;
+  });
+
+  ipcMain.handle('backup:now', async () => {
+    try {
+      return await manualBackup();
+    } catch (e) {
+      return { error: e.message };
+    }
+  });
+
+  ipcMain.handle('snaps:list', async () => {
+    if (!config.isConfigured() || !(await getStore().isOnline(config.get().destDev))) return { online: false, snapshots: [] };
+    return { online: true, snapshots: await getStore().listSnapshots() };
+  });
+
+  ipcMain.handle('dir:list', async (_e, { snapshotId, root, rel = '' }) => {
+    const src = guardRoot(root);
+    let entries;
+    if (!snapshotId) entries = await engine.listLive(src, rel);
+    else {
+      const manifest = await getStore().loadManifest(snapshotId);
+      const view = new engine.SnapshotView(manifest);
+      entries = await engine.annotateMissing(view.listDir(root, rel), src);
+    }
+    return entries;
+  });
+
+  const IMG = new Set(['.png', '.jpg', '.jpeg', '.gif', '.bmp']);
+  ipcMain.handle('thumb:get', async (_e, { snapshotId, root, rel }) => {
+    try {
+      const ext = path.extname(rel).toLowerCase();
+      if (!IMG.has(ext)) return null;
+      let file;
+      if (!snapshotId) file = engine.safeJoin(guardRoot(root).path, rel);
+      else {
+        const manifest = await getStore().loadManifest(snapshotId);
+        const e = manifest.entries[engine.toKey(root, rel)];
+        if (!e || e.t !== 'f' || e.s > 25 * 1024 * 1024) return null;
+        file = getStore().objectPath(e.h);
+      }
+      const img = nativeImage.createFromBuffer(await fs.promises.readFile(file));
+      if (img.isEmpty()) return null;
+      return img.resize({ width: 96, quality: 'good' }).toDataURL();
+    } catch {
+      return null;
+    }
+  });
+
+  const targetOf = (t) => {
+    if (t && t.mode === 'dir' && t.targetDir) return { mode: 'dir', targetDir: String(t.targetDir) };
+    return { mode: 'original' };
+  };
+  ipcMain.handle('restore:preflight', (_e, { snapshotId, items, target }) =>
+    engine.preflight({ dest: config.get().destPath, snapshotId, items, target: targetOf(target) })
+  );
+  ipcMain.handle('restore:run', async (_e, { snapshotId, items, target, conflict }) => {
+    const res = await engine.restore({
+      dest: config.get().destPath,
+      snapshotId,
+      items,
+      target: targetOf(target),
+      conflict: ['replace', 'keep-both', 'skip'].includes(conflict) ? conflict : 'keep-both',
+    });
+    return res;
+  });
+
+  const policyOf = (p) => ({
+    mode: p && p.mode === 'keep-all' ? 'keep-all' : 'smart',
+    maxAgeDays: Math.max(0, Math.min(36500, Math.round(Number(p && p.maxAgeDays) || 0))),
+  });
+  // Aperçu : ne supprime rien, annonce ce qui serait supprimé et la place libérée.
+  ipcMain.handle('purge:preview', async (_e, policy) => {
+    try {
+      if (!config.isConfigured() || !(await getStore().isOnline(config.get().destDev))) return { error: 'Le support de sauvegarde est introuvable. Branchez la clé USB.' };
+      return await engine.purge({ dest: config.get().destPath, policy: policyOf(policy || config.get().retention), dryRun: true });
+    } catch (e) {
+      return { error: e.message };
+    }
+  });
+  ipcMain.handle('purge:run', async (_e, policy) => {
+    try {
+      return await scheduler.purgeNow(policyOf(policy || config.get().retention));
+    } catch (e) {
+      return { error: e.message };
+    }
+  });
+
+  ipcMain.handle('shell:reveal', (_e, { root, rel }) => {
+    const p = engine.safeJoin(guardRoot(root).path, rel || '');
+    shell.showItemInFolder(p);
+  });
+
+  // ----- Décors -----
+  ipcMain.handle('skin:list', () => skins.list());
+  ipcMain.handle('skin:thumb', (_e, id) => {
+    try {
+      return skins.thumb(String(id));
+    } catch {
+      return null;
+    }
+  });
+  ipcMain.handle('skin:image', (_e, id) => skins.image(String(id)));
+  ipcMain.handle('skin:set', (_e, id) => {
+    id = String(id);
+    if (!skins.list().skins.some((s) => s.id === id)) return { error: 'Décor inconnu' };
+    config.set({ skin: id });
+    return { ok: true };
+  });
+  ipcMain.handle('skin:add', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Choisir une image de fond',
+      properties: ['openFile'],
+      filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'bmp'] }],
+    });
+    if (r.canceled || !r.filePaths[0]) return { canceled: true };
+    try {
+      return { skin: skins.add(r.filePaths[0]) };
+    } catch (e) {
+      return { error: e.message };
+    }
+  });
+  ipcMain.handle('skin:remove', (_e, id) => {
+    try {
+      skins.remove(String(id));
+      return { ok: true };
+    } catch (e) {
+      return { error: e.message };
+    }
+  });
+
+  ipcMain.handle('win:minimize', () => win && win.minimize());
+  ipcMain.handle('win:close', () => win && win.close());
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) app.quit();
+else {
+  app.on('second-instance', showWindow);
+  app.on('before-quit', () => (quitting = true));
+  app.whenReady().then(() => {
+    config = new Config(app.getPath('userData'));
+    skins = new Skins(app.getPath('userData'), config);
+    scheduler = new Scheduler({
+      config,
+      onProgress: (p) => send({ type: 'progress', ...p }),
+      onDone: (r) => send({ type: 'backup-done', ...r }),
+      onState: (s) => {
+        if ('online' in s) trayState.online = !!s.online;
+        if ('running' in s) setRunning(!!s.running);
+        updateTray();
+        send({ type: 'state', ...s });
+      },
+      onPurged: (r) => send({ type: 'purged', ...r }),
+    });
+    if (process.platform === 'win32') app.setAppUserModelId('app.filestimer.desktop');
+    // Service de fond discret : priorité CPU/disque réduite pour ne jamais gêner l'utilisateur.
+    try { os.setPriority(process.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
+    registerIpc();
+    createTray();
+    if (!process.argv.includes('--hidden') || !config.isConfigured()) createWindow();
+    scheduler.start();
+  });
+  // L'application reste vivante dans la zone de notification.
+  app.on('window-all-closed', () => {
+    if (quitting || !config || !config.isConfigured() || !tray) app.quit();
+  });
+}
