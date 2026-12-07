@@ -1,0 +1,51 @@
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+const DEFAULTS = {
+  destPath: '',
+  sources: [],
+  skin: 'aurore',
+  intervalMin: 60,
+  autoBackup: true,
+  launchAtLogin: true,
+};
+
+class Config {
+  constructor(dir) {
+    this.file = path.join(dir, 'config.json');
+    this.data = { ...DEFAULTS };
+    try {
+      this.data = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(this.file, 'utf8')) };
+    } catch {
+      /* première exécution */
+    }
+  }
+  get() {
+    return JSON.parse(JSON.stringify(this.data));
+  }
+  isConfigured() {
+    return !!this.data.destPath && this.data.sources.some((s) => s.enabled !== false);
+  }
+  set(patch) {
+    const next = { ...this.data, ...patch };
+    next.intervalMin = Math.max(5, Math.min(1440, Number(next.intervalMin) || 60));
+    next.sources = (next.sources || []).map((s) => ({
+      id: String(s.id).replace(/[^\w-]/g, ''),
+      label: String(s.label),
+      path: String(s.path),
+      enabled: s.enabled !== false,
+    }));
+    this.data = next;
+    fs.mkdirSync(path.dirname(this.file), { recursive: true });
+    const tmp = this.file + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2));
+    fs.renameSync(tmp, this.file);
+    return this.get();
+  }
+  enabledSources() {
+    return this.data.sources.filter((s) => s.enabled !== false);
+  }
+}
+
+module.exports = { Config, DEFAULTS };

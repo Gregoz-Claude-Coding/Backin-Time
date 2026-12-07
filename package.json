@@ -1,0 +1,27 @@
+{
+  "name": "filestimer",
+  "version": "0.1.0",
+  "description": "Sauvegarde et machine à remonter le temps pour vos fichiers personnels, sur clé USB.",
+  "main": "src/main/main.js",
+  "author": "FilesTimer",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"test/**/*.test.js\"",
+    "preview": "node scripts/preview-server.js",
+    "dist": "electron-builder --win --x64"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "app.filestimer.desktop",
+    "productName": "FilesTimer",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["src/**/*", "assets/**/*", "package.json"],
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "build/icon.png" },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "perMachine": false }
+  }
+}

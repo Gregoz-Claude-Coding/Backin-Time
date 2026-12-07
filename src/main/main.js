@@ -1,0 +1,251 @@
+'use strict';
+const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage } = require('electron');
+const fs = require('fs');
+const path = require('path');
+const { Config } = require('./config');
+const { Scheduler } = require('./scheduler');
+const { listRemovableDrives } = require('./drives');
+const engine = require('../engine');
+
+const ICON = path.join(__dirname, '..', '..', 'build', 'icon.png');
+let win = null;
+let tray = null;
+let quitting = false;
+let config;
+let scheduler;
+let store = null;
+let storeDest = '';
+
+function getStore() {
+  const c = config.get();
+  if (!store || storeDest !== c.destPath) {
+    storeDest = c.destPath;
+    store = new engine.Store(c.destPath);
+  }
+  return store;
+}
+
+function send(msg) {
+  if (win && !win.isDestroyed()) win.webContents.send('app:event', msg);
+}
+
+function defaultSources() {
+  const mk = (id, label, name) => {
+    try {
+      return { id, label, path: app.getPath(name), enabled: id !== 'videos' && id !== 'music' };
+    } catch {
+      return null;
+    }
+  };
+  return [
+    mk('desktop', 'Bureau', 'desktop'),
+    mk('documents', 'Documents', 'documents'),
+    mk('downloads', 'Téléchargements', 'downloads'),
+    mk('pictures', 'Images', 'pictures'),
+    mk('videos', 'Vidéos', 'videos'),
+    mk('music', 'Musique', 'music'),
+  ].filter(Boolean);
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1360,
+    height: 860,
+    minWidth: 960,
+    minHeight: 620,
+    frame: false,
+    backgroundColor: '#000000',
+    title: 'FilesTimer',
+    icon: fs.existsSync(ICON) ? ICON : undefined,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  win.setMenuBarVisibility(false);
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  win.once('ready-to-show', () => win.show());
+  // Aucune navigation externe depuis l'interface.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.on('close', (e) => {
+    if (!quitting && config.isConfigured() && config.get().autoBackup) {
+      e.preventDefault();
+      win.hide(); // continue à sauvegarder en arrière-plan (zone de notification)
+    }
+  });
+  win.on('closed', () => (win = null));
+}
+
+function showWindow() {
+  if (!win) createWindow();
+  else {
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  }
+}
+
+function createTray() {
+  if (!fs.existsSync(ICON)) return;
+  tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
+  tray.setToolTip('FilesTimer');
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Ouvrir FilesTimer', click: showWindow },
+      {
+        label: 'Sauvegarder maintenant',
+        click: () => scheduler.backupNow().catch((e) => send({ type: 'error', message: e.message })),
+      },
+      { type: 'separator' },
+      {
+        label: 'Quitter',
+        click: () => {
+          quitting = true;
+          app.quit();
+        },
+      },
+    ])
+  );
+  tray.on('click', showWindow);
+}
+
+function guardRoot(root) {
+  const src = config.get().sources.find((s) => s.id === root);
+  if (!src) throw new Error('Dossier inconnu');
+  return src;
+}
+
+function registerIpc() {
+  ipcMain.handle('state:get', async () => {
+    const c = config.get();
+    if (!c.sources.length) c.sources = defaultSources();
+    const online = c.destPath ? await getStore().isOnline() : false;
+    return {
+      config: c,
+      configured: config.isConfigured(),
+      online,
+      running: scheduler.running,
+      version: app.getVersion(),
+      platform: process.platform,
+    };
+  });
+
+  ipcMain.handle('drives:list', () => listRemovableDrives());
+
+  ipcMain.handle('dialog:pickFolder', async (_e, opts = {}) => {
+    const r = await dialog.showOpenDialog(win, {
+      title: opts.title || 'Choisir un dossier',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    return r.canceled ? null : r.filePaths[0];
+  });
+
+  ipcMain.handle('config:save', (_e, patch) => {
+    const allowed = {};
+    for (const k of ['destPath', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin']) if (k in patch) allowed[k] = patch[k];
+    const c = config.set(allowed);
+    store = null;
+    if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!c.launchAtLogin, args: ['--hidden'] });
+    return c;
+  });
+
+  ipcMain.handle('backup:now', async () => {
+    try {
+      return await scheduler.backupNow();
+    } catch (e) {
+      return { error: e.message };
+    }
+  });
+
+  ipcMain.handle('snaps:list', async () => {
+    if (!config.isConfigured() || !(await getStore().isOnline())) return { online: false, snapshots: [] };
+    return { online: true, snapshots: await getStore().listSnapshots() };
+  });
+
+  ipcMain.handle('dir:list', async (_e, { snapshotId, root, rel = '' }) => {
+    const src = guardRoot(root);
+    let entries;
+    if (!snapshotId) entries = await engine.listLive(src, rel);
+    else {
+      const manifest = await getStore().loadManifest(snapshotId);
+      const view = new engine.SnapshotView(manifest);
+      entries = await engine.annotateMissing(view.listDir(root, rel), src);
+    }
+    return entries;
+  });
+
+  const IMG = new Set(['.png', '.jpg', '.jpeg', '.gif', '.bmp']);
+  ipcMain.handle('thumb:get', async (_e, { snapshotId, root, rel }) => {
+    try {
+      const ext = path.extname(rel).toLowerCase();
+      if (!IMG.has(ext)) return null;
+      let file;
+      if (!snapshotId) file = engine.safeJoin(guardRoot(root).path, rel);
+      else {
+        const manifest = await getStore().loadManifest(snapshotId);
+        const e = manifest.entries[engine.toKey(root, rel)];
+        if (!e || e.t !== 'f' || e.s > 25 * 1024 * 1024) return null;
+        file = getStore().objectPath(e.h);
+      }
+      const img = nativeImage.createFromBuffer(await fs.promises.readFile(file));
+      if (img.isEmpty()) return null;
+      return img.resize({ width: 96, quality: 'good' }).toDataURL();
+    } catch {
+      return null;
+    }
+  });
+
+  const targetOf = (t) => {
+    if (t && t.mode === 'dir' && t.targetDir) return { mode: 'dir', targetDir: String(t.targetDir) };
+    return { mode: 'original' };
+  };
+  ipcMain.handle('restore:preflight', (_e, { snapshotId, items, target }) =>
+    engine.preflight({ dest: config.get().destPath, snapshotId, items, target: targetOf(target) })
+  );
+  ipcMain.handle('restore:run', async (_e, { snapshotId, items, target, conflict }) => {
+    const res = await engine.restore({
+      dest: config.get().destPath,
+      snapshotId,
+      items,
+      target: targetOf(target),
+      conflict: ['replace', 'keep-both', 'skip'].includes(conflict) ? conflict : 'keep-both',
+    });
+    return res;
+  });
+
+  ipcMain.handle('shell:reveal', (_e, { root, rel }) => {
+    const p = engine.safeJoin(guardRoot(root).path, rel || '');
+    shell.showItemInFolder(p);
+  });
+
+  ipcMain.handle('win:minimize', () => win && win.minimize());
+  ipcMain.handle('win:close', () => win && win.close());
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) app.quit();
+else {
+  app.on('second-instance', showWindow);
+  app.on('before-quit', () => (quitting = true));
+  app.whenReady().then(() => {
+    config = new Config(app.getPath('userData'));
+    scheduler = new Scheduler({
+      config,
+      onProgress: (p) => send({ type: 'progress', ...p }),
+      onDone: (r) => send({ type: 'backup-done', ...r }),
+      onState: (s) => send({ type: 'state', ...s }),
+    });
+    registerIpc();
+    createTray();
+    if (!process.argv.includes('--hidden') || !config.isConfigured()) createWindow();
+    scheduler.start();
+  });
+  // L'application reste vivante dans la zone de notification.
+  app.on('window-all-closed', () => {
+    if (quitting || !config || !config.isConfigured()) app.quit();
+  });
+}
