@@ -96,10 +96,11 @@ class Scheduler {
       if (!(await this.online())) return;
     }
     const due = Date.now() - this.lastAttempt >= c.intervalMin * 60_000;
-    if (justPlugged || due) await this.backupNow().catch(() => {});
+    if (justPlugged || due) await this.backupNow({ background: true }).catch(() => {});
   }
 
-  async backupNow() {
+  /** @param {{background?:boolean}} [o] en arrière-plan (automatique) : 2 copies en parallèle au lieu de 4, pour rester discret */
+  async backupNow(o = {}) {
     if (this.running) return { busy: true };
     if (!this.config.isConfigured()) throw new Error('FilesTimer n\'est pas encore configuré.');
     if (!(await this.online())) throw new Error('Le support de sauvegarde est introuvable. Branchez la clé USB.');
@@ -112,6 +113,7 @@ class Scheduler {
         dest: c.destPath,
         sources: this.config.enabledSources(),
         onProgress: (p) => this.onProgress && this.onProgress(p),
+        concurrency: o.background ? 2 : 4,
       });
       this.onDone && this.onDone(res);
       await this.autoPurge();

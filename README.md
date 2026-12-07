@@ -106,8 +106,8 @@ conservée, et il est sauvegardé au passage suivant, une fois fermé. La lectur
 
 ## Décors et fonds personnalisés
 
-Le bouton **Décor** (en haut à gauche) ouvre une galerie : 6 décors fournis (Aurore, Lune, Nébuleuse,
-Désert, Océan, Forêt), une tuile **Mon image…** pour ajouter la vôtre (JPG, PNG ou BMP, au moins
+Le bouton **Décor** (en haut à gauche) ouvre une galerie : 11 décors fournis (Aurore, Lune, Nébuleuse,
+Désert, Océan, Forêt, Tunnel du temps, Forêt féerique, Horloge mécanique, Cristal, Galaxie), une tuile **Mon image…** pour ajouter la vôtre (JPG, PNG ou BMP, au moins
 800 × 450 px, 60 Mo max, 12 images au plus) et un curseur **Assombrir le fond** pour garder les
 fenêtres lisibles. Une image ajoutée est copiée dans les données de l'application (réduite à 2560 px,
 ré-encodée en JPEG) : le fichier d'origine peut être déplacé. La croix sur une tuile la supprime.
@@ -142,6 +142,19 @@ planificateur reste actif (un contrôle léger toutes les 60 s) et le processus 
 « inférieure à la normale ». Avec « Lancer au démarrage de Windows », elle démarre directement
 réduite dans la zone de notification.
 
+## Consommation de ressources
+
+- Fenêtre fermée : le moteur de rendu est détruit ; reste un processus léger avec un contrôle de la clé
+  toutes les 5 s (un simple `stat`), en priorité « inférieure à la normale ».
+- Interface ouverte et au repos : environ 0 % de processeur, 1 à 2 Mo de tas JavaScript (mesuré dans Chromium).
+- Sauvegarde automatique : 2 copies en parallèle (4 pour une sauvegarde demandée à la main). Les petits
+  fichiers sont copiés sans flux, ce qui a divisé par deux le coût processeur d'une première sauvegarde.
+- Passage « rien de neuf » : environ 0,07 ms de processeur par fichier ; mémoire du moteur d'environ
+  120 Mo au pic pour 40 000 fichiers.
+- Miniatures de la galerie des décors : fichiers de 10 à 20 Ko, aucune image lourde décodée à l'ouverture.
+
+(Mesures faites sous Linux avec des fichiers de test ; les chiffres sous Windows peuvent différer.)
+
 ## Purge et conservation
 
 Les sauvegardes s'accumulent ; FilesTimer en supprime certaines pour libérer de la place
@@ -162,7 +175,7 @@ empêche une sauvegarde et une purge de tourner en même temps sur la clé. La s
 
 ## État du projet et suite
 
-Version 0.3.0. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
+Version 0.3.1. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
 restauration (fichiers et dossiers, avec gestion des conflits), assistant de configuration,
 planification, purge et conservation, décor Aurore.
 

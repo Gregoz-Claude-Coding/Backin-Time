@@ -27,6 +27,7 @@ const gunzip = promisify(zlib.gunzip);
 const ROOT_DIR = 'FilesTimer';
 const FORMAT = 1;
 
+const SMALL_FILE = 1024 * 1024; // en dessous : lecture directe, sans flux
 const GONE_MSG = 'Le support de sauvegarde a été retiré pendant l\'opération. Rebranchez-le : la sauvegarde reprendra automatiquement.';
 const heldLocks = new Set(); // supports verrouillés par ce processus
 
@@ -44,6 +45,7 @@ class Store {
     this.snapsDir = path.join(this.base, 'snapshots');
     this.tmpDir = path.join(this.base, 'tmp');
     this._cache = new Map();
+    this._dirs = new Set(); // dossiers d'objets déjà créés (évite un mkdir par fichier)
     this._claimed = new Set(); // objets en cours d'écriture par cette instance
   }
 
@@ -148,22 +150,31 @@ class Store {
   async putFile(srcPath) {
     const st0 = await fsp.stat(srcPath);
     const tmp = path.join(this.tmpDir, crypto.randomUUID());
-    const hash = crypto.createHash('sha256');
     let size = 0;
-    const tap = new Transform({
-      transform(chunk, _enc, cb) {
-        hash.update(chunk);
-        size += chunk.length;
-        cb(null, chunk);
-      },
-    });
+    let h;
     try {
-      await pipeline(fs.createReadStream(srcPath), tap, fs.createWriteStream(tmp));
+      if (st0.size <= SMALL_FILE) {
+        // Petit fichier : lecture et écriture directes (bien moins coûteux qu'un flux).
+        const buf = await fsp.readFile(srcPath);
+        size = buf.length;
+        h = crypto.createHash('sha256').update(buf).digest('hex');
+        await fsp.writeFile(tmp, buf);
+      } else {
+        const hash = crypto.createHash('sha256');
+        const tap = new Transform({
+          transform(chunk, _enc, cb) {
+            hash.update(chunk);
+            size += chunk.length;
+            cb(null, chunk);
+          },
+        });
+        await pipeline(fs.createReadStream(srcPath), tap, fs.createWriteStream(tmp));
+        h = hash.digest('hex');
+      }
     } catch (e) {
       await fsp.rm(tmp, { force: true }).catch(() => {});
       throw e;
     }
-    const h = hash.digest('hex');
     const final = this.objectPath(h);
     let isNew = false;
     // Réservation synchrone : deux fichiers identiques traités en parallèle
@@ -176,8 +187,12 @@ class Store {
         if (await this.hasObject(h, size)) {
           await fsp.rm(tmp, { force: true });
         } else {
-          await fsp.mkdir(path.dirname(final), { recursive: true });
-          await fsp.rm(final, { force: true }).catch(() => {}); // objet existant mais tronqué
+          const dir = path.dirname(final);
+          if (!this._dirs.has(dir)) {
+            await fsp.mkdir(dir, { recursive: true });
+            this._dirs.add(dir);
+          }
+          if (await fsp.access(final).then(() => true, () => false)) await fsp.rm(final, { force: true }).catch(() => {}); // objet existant mais tronqué
           try {
             await fsp.rename(tmp, final);
             isNew = true;

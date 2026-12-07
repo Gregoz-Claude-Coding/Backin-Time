@@ -26,7 +26,6 @@ class Skins {
   constructor(userDir, config) {
     this.dir = path.join(userDir, 'backgrounds');
     this.config = config;
-    this.thumbs = new Map();
   }
 
   customList() {
@@ -54,13 +53,20 @@ class Skins {
     return 'data:image/jpeg;base64,' + buf.toString('base64');
   }
 
+  /** Miniature d'un décor personnalisé (créée à l'import, relue depuis le disque : aucun décodage d'image lourde ici). */
   thumb(id) {
-    if (this.thumbs.has(id)) return this.thumbs.get(id);
-    const img = nativeImage.createFromPath(this._file(id));
-    if (img.isEmpty()) return null;
-    const url = 'data:image/jpeg;base64,' + img.resize({ width: 320, quality: 'good' }).toJPEG(80).toString('base64');
-    this.thumbs.set(id, url);
-    return url;
+    const file = this._customFile(id);
+    const tfile = file.replace(/\.jpg$/, '.thumb.jpg');
+    let buf;
+    try {
+      buf = fs.readFileSync(tfile);
+    } catch {
+      const img = nativeImage.createFromPath(file);
+      if (img.isEmpty()) return null;
+      buf = img.resize({ width: 320, quality: 'good' }).toJPEG(80);
+      fs.writeFileSync(tfile, buf);
+    }
+    return 'data:image/jpeg;base64,' + buf.toString('base64');
   }
 
   /** Importe une image choisie par l'utilisateur : validée, réduite à 2560 px max, ré-encodée en JPEG. */
@@ -79,6 +85,7 @@ class Skins {
     const id = 'custom-' + Math.random().toString(36).slice(2, 10).padEnd(6, '0');
     fs.mkdirSync(this.dir, { recursive: true });
     fs.writeFileSync(path.join(this.dir, id + '.jpg'), img.toJPEG(90));
+    fs.writeFileSync(path.join(this.dir, id + '.thumb.jpg'), img.resize({ width: 320, quality: 'good' }).toJPEG(80));
     const label = path.basename(filePath, ext).replace(/[_-]+/g, ' ').slice(0, 24) || 'Mon image';
     this.config.set({ customSkins: [...customs, { id, label }], skin: id });
     return { id, label, custom: true };
@@ -90,9 +97,9 @@ class Skins {
     const patch = { customSkins: c.customSkins.filter((s) => s.id !== id) };
     if (c.skin === id) patch.skin = 'aurore';
     this.config.set(patch);
-    this.thumbs.delete(id);
     try {
       fs.rmSync(file, { force: true });
+      fs.rmSync(file.replace(/\.jpg$/, '.thumb.jpg'), { force: true });
     } catch {
       /* déjà supprimé */
     }

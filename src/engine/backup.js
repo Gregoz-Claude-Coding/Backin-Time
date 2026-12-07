@@ -79,17 +79,17 @@ async function walk(srcId, absDir, rel, excluded, skipPaths, onEntry, errors) {
  * @param {(p:{phase:string,done:number,total:number,file?:string})=>void} [o.onProgress]
  * @returns {Promise<{changed:boolean,id?:string,added:number,modified:number,deleted:number,bytes:number,errors:object[]}>}
  */
-async function runBackup({ dest, sources, excludes = DEFAULT_EXCLUDES, onProgress = () => {}, now = Date.now }) {
+async function runBackup({ dest, sources, excludes = DEFAULT_EXCLUDES, onProgress = () => {}, now = Date.now, concurrency = CONCURRENCY }) {
   const store = new Store(dest);
   const release = await store.acquireLock('backup');
   try {
-    return await backupLocked({ store, sources, excludes, onProgress, now });
+    return await backupLocked({ store, sources, excludes, onProgress, now, concurrency });
   } finally {
     await release();
   }
 }
 
-async function backupLocked({ store, sources, excludes, onProgress, now }) {
+async function backupLocked({ store, sources, excludes, onProgress, now, concurrency }) {
   await store.init();
   const excluded = makeExcluder(excludes);
   const skipPaths = new Set([path.resolve(store.base)]);
@@ -144,7 +144,7 @@ async function backupLocked({ store, sources, excludes, onProgress, now }) {
   };
   let gone = false;
   const stillThere = () => fsp.stat(store.dest).then(() => true, () => false);
-  await pool(found, CONCURRENCY, async ({ key, abs, busy }) => {
+  await pool(found, Math.max(1, concurrency), async ({ key, abs, busy }) => {
     if (gone) return;
     try {
       if (busy) return keepOld(key, abs, 'FICHIER_OUVERT');

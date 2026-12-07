@@ -741,7 +741,8 @@
     const draw = () => {
       const tiles = info.skins.map((sk) => {
         const img = h('div', { class: 'thumb' });
-        api.skinThumb(sk.id).then((u) => { if (u) img.style.backgroundImage = `url("${u}")`; });
+        if (sk.custom) api.skinThumb(sk.id).then((u) => { if (u) img.style.backgroundImage = `url("${u}")`; });
+        else img.style.backgroundImage = `url("../../assets/skins/thumbs/${sk.id}.jpg")`;
         return h('div', { class: 'tile' + (sk.id === info.current ? ' on' : ''), role: 'button', tabindex: 0, 'aria-label': 'Décor ' + sk.label, onclick: () => pick(sk), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(sk); } } },
           img, h('span', {}, sk.label),
           sk.custom ? h('button', { type: 'button', class: 'del', title: 'Supprimer cette image', 'aria-label': 'Supprimer ' + sk.label, onclick: async (e) => {
