@@ -78,7 +78,7 @@ function createWindow() {
     frame: false,
     fullscreen: true, // application immersive : plein écran
     backgroundColor: '#000000',
-    title: 'FilesTimer',
+    title: 'Backin-Time',
     icon: fs.existsSync(ICON) ? ICON : undefined,
     show: false,
     webPreferences: {
@@ -107,7 +107,7 @@ function createWindow() {
     win = null;
     if (!quitting && tray && config.isConfigured() && !notifiedTray) {
       notifiedTray = true;
-      tray.displayBalloon && tray.displayBalloon({ title: 'FilesTimer', content: 'FilesTimer continue à sauvegarder en arrière-plan. Clic droit sur l\'icône pour quitter.', iconType: 'info' });
+      tray.displayBalloon && tray.displayBalloon({ title: 'Backin-Time', content: 'Backin-Time continue à sauvegarder en arrière-plan. Clic droit sur l\'icône pour quitter.', iconType: 'info' });
     }
   });
 }
@@ -133,14 +133,14 @@ function createTray() {
   updateTray();
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: 'Ouvrir FilesTimer', click: showWindow },
+      { label: 'Ouvrir Backin-Time', click: showWindow },
       {
         label: 'Sauvegarder maintenant',
         click: () => manualBackup().catch((e) => send({ type: 'error', message: e.message })),
       },
       { type: 'separator' },
       {
-        label: 'Quitter FilesTimer (arrête les sauvegardes)',
+        label: 'Quitter Backin-Time (arrête les sauvegardes)',
         click: () => {
           quitting = true;
           app.quit();
@@ -192,7 +192,7 @@ function toast(title, body, onClick) {
 
 /** Sauvegarde demandée par l'utilisateur : notification de début et de fin, même s'il n'y a rien de neuf. */
 async function manualBackup() {
-  toast('FilesTimer', 'Sauvegarde en cours…');
+  toast('Backin-Time', 'Sauvegarde en cours…');
   try {
     const r = await scheduler.backupNow();
     if (r && r.busy) return r;
@@ -210,7 +210,7 @@ async function manualBackup() {
 function updateTray() {
   if (!tray || !trayIcons) return;
   if (trayState.running) {
-    tray.setToolTip('FilesTimer — sauvegarde en cours…');
+    tray.setToolTip('Backin-Time — sauvegarde en cours…');
     if (!spinTimer) {
       spinTimer = setInterval(() => {
         spinFrame = (spinFrame + 1) % trayIcons.sync.length;
@@ -226,10 +226,10 @@ function updateTray() {
   }
   if (trayState.online) {
     tray.setImage(trayIcons.idle);
-    tray.setToolTip('FilesTimer — protégé · double-clic : sauvegarder maintenant');
+    tray.setToolTip('Backin-Time — protégé · double-clic : sauvegarder maintenant');
   } else {
     tray.setImage(trayIcons.off);
-    tray.setToolTip('FilesTimer — aucun support externe : sauvegarde impossible');
+    tray.setToolTip('Backin-Time — aucun support externe : sauvegarde impossible');
   }
 }
 
@@ -261,7 +261,7 @@ function registerIpc() {
   ipcMain.handle('drives:diag', () => driveDiag());
 
   // Déverrouillage BitLocker : on ouvre l'invite de Windows. Le code PIN, le mot de passe ou la clé de
-  // récupération sont saisis dans Windows uniquement : FilesTimer ne les voit ni ne les enregistre.
+  // récupération sont saisis dans Windows uniquement : Backin-Time ne les voit ni ne les enregistre.
   ipcMain.handle('drive:unlock', (_e, letter) => {
     const m = /^([a-zA-Z]):?\\?$/.exec(String(letter || ''));
     if (!m || process.platform !== 'win32') return { error: 'Lecteur invalide' };
@@ -451,6 +451,8 @@ function registerIpc() {
   ipcMain.handle('win:close', () => win && win.close());
 }
 
+// Le dossier de données garde son ancien nom (« FilesTimer ») : la configuration existante est conservée malgré le changement de nom.
+app.setPath('userData', path.join(app.getPath('appData'), 'FilesTimer'));
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 else {
@@ -467,7 +469,7 @@ else {
       onState: (s) => {
         if ('online' in s) trayState.online = !!s.online;
         // Disque de sauvegarde chiffré et verrouillé : une action de l'utilisateur est indispensable.
-        if (s.locked === true && !trayState.locked) toast('FilesTimer', 'Le disque de sauvegarde est verrouillé (BitLocker). Cliquez ici pour le déverrouiller.', showWindow);
+        if (s.locked === true && !trayState.locked) toast('Backin-Time', 'Le disque de sauvegarde est verrouillé (BitLocker). Cliquez ici pour le déverrouiller.', showWindow);
         if ('locked' in s) trayState.locked = !!s.locked;
         if ('running' in s) setRunning(!!s.running);
         updateTray();
@@ -475,7 +477,7 @@ else {
       },
       onPurged: (r) => send({ type: 'purged', ...r }),
     });
-    if (process.platform === 'win32') app.setAppUserModelId('app.filestimer.desktop');
+    if (process.platform === 'win32') app.setAppUserModelId('app.backintime.desktop');
     // Service de fond discret : priorité CPU/disque réduite pour ne jamais gêner l'utilisateur.
     try { os.setPriority(process.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
     registerIpc();

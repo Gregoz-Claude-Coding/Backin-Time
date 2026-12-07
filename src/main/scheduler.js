@@ -113,7 +113,7 @@ class Scheduler {
   /** @param {{background?:boolean}} [o] en arrière-plan (automatique) : 2 copies en parallèle au lieu de 4, pour rester discret */
   async backupNow(o = {}) {
     if (this.running) return { busy: true };
-    if (!this.config.isConfigured()) throw new Error('FilesTimer n\'est pas encore configuré.');
+    if (!this.config.isConfigured()) throw new Error('Backin-Time n\'est pas encore configuré.');
     if (!(await this.online())) throw new Error('Le support de sauvegarde est introuvable. Branchez la clé USB.');
     this.running = true;
     this.lastAttempt = Date.now();

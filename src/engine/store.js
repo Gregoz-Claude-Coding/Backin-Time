@@ -56,7 +56,7 @@ class Store {
     const metaFile = path.join(this.base, 'store.json');
     try {
       const m = JSON.parse(await fsp.readFile(metaFile, 'utf8'));
-      if (m.format > FORMAT) throw new Error('Sauvegarde créée par une version plus récente de FilesTimer.');
+      if (m.format > FORMAT) throw new Error('Sauvegarde créée par une version plus récente de Backin-Time.');
     } catch (e) {
       if (e.code !== 'ENOENT') {
         if (e instanceof SyntaxError) {
@@ -112,7 +112,7 @@ class Store {
         await fsp.rm(file, { force: true }).catch(() => {});
       }
     }
-    throw new Error('Une autre opération FilesTimer est en cours sur ce support.');
+    throw new Error('Une autre opération Backin-Time est en cours sur ce support.');
   }
 
   /**

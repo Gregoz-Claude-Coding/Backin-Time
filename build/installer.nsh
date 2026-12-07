@@ -31,7 +31,7 @@
     FunctionEnd
 
     Function FTPreviewPage
-      !insertmacro MUI_HEADER_TEXT "À quoi sert FilesTimer ?" "Votre machine à remonter le temps pour vos fichiers."
+      !insertmacro MUI_HEADER_TEXT "À quoi sert Backin-Time ?" "Votre machine à remonter le temps pour vos fichiers."
       nsDialogs::Create 1018
       Pop $0
       ${If} $0 == error
@@ -45,7 +45,7 @@
       Pop $FTImgCtl
       ${NSD_CreateLabel} 0 104u 170u 36u ""
       Pop $FTCapCtl
-      ${NSD_CreateLabel} 178u 0 122u 140u "FilesTimer copie vos dossiers (Bureau, Documents, Images…) sur une clé USB ou un disque externe, puis garde chaque version.$\r$\n$\r$\n• Remontez dans le temps à la molette$\r$\n• Récupérez un fichier supprimé ou déplacé$\r$\n• Travaille discrètement en arrière-plan$\r$\n• Ne touche pas aux fichiers ouverts$\r$\n• N'envoie rien sur Internet"
+      ${NSD_CreateLabel} 178u 0 122u 140u "Backin-Time copie vos dossiers (Bureau, Documents, Images…) sur une clé USB ou un disque externe, puis garde chaque version.$\r$\n$\r$\n• Remontez dans le temps à la molette$\r$\n• Récupérez un fichier supprimé ou déplacé$\r$\n• Travaille discrètement en arrière-plan$\r$\n• Ne touche pas aux fichiers ouverts$\r$\n• N'envoie rien sur Internet"
       Pop $0
       StrCpy $FTIdx 0
       StrCpy $FTImgHandle ""

@@ -1,7 +1,7 @@
-# FilesTimer
+# Backin-Time
 
 Une « machine à remonter le temps » pour Windows, dans l'esprit de Time Machine :
-FilesTimer sauvegarde vos dossiers personnels (Bureau, Documents, Téléchargements, Images…)
+Backin-Time sauvegarde vos dossiers personnels (Bureau, Documents, Téléchargements, Images…)
 sur une clé USB, puis vous laisse **revenir dans le temps** pour retrouver un fichier supprimé,
 déplacé ou modifié.
 
@@ -13,9 +13,9 @@ vers l'arrière pour revenir au présent.
 
 1. Au premier lancement, choisissez la clé USB, les dossiers à sauvegarder et la fréquence.
    La première sauvegarde démarre aussitôt.
-2. Ensuite FilesTimer sauvegarde en arrière-plan (icône dans la zone de notification) à intervalle
+2. Ensuite Backin-Time sauvegarde en arrière-plan (icône dans la zone de notification) à intervalle
    régulier, et dès que la clé est rebranchée. Seuls les fichiers nouveaux ou modifiés sont copiés.
-3. Pour récupérer quelque chose : ouvrez FilesTimer, remontez dans le temps (molette, flèches ou
+3. Pour récupérer quelque chose : ouvrez Backin-Time, remontez dans le temps (molette, flèches ou
    frise de droite), ouvrez le dossier voulu, sélectionnez les fichiers, puis **clic droit › Restaurer**
    ou bouton **Restaurer**. Ils reviennent à leur emplacement d'origine ; « Restaurer vers… » permet
    de les déposer ailleurs. Si un fichier du même nom existe déjà, vous choisissez : remplacer, garder
@@ -34,7 +34,7 @@ npm run dist      # installateur Windows (dist/), à lancer sous Windows
 ```
 
 L'installateur est aussi produit par GitHub Actions (`.github/workflows/build.yml`) : le fichier
-`FilesTimer-Setup-*.exe` est disponible dans les artefacts de chaque exécution.
+`Backin-Time-Setup-*.exe` est disponible dans les artefacts de chaque exécution.
 
 ## Architecture
 
@@ -58,7 +58,7 @@ test/          tests du moteur
 Chaque instantané décrit l'arborescence complète à une date ; les fichiers sont dédupliqués par
 leur contenu. Ce format ne dépend ni des hard links ni des droits NTFS : il fonctionne sur FAT32,
 exFAT et NTFS. Un déplacement de fichier ne recopie rien. La clé n'est jamais modifiée en dehors
-de son dossier `FilesTimer`.
+de son dossier `FilesTimer` (nom conservé pour rester compatible avec les sauvegardes existantes).
 
 ### Garde-fous
 
@@ -89,7 +89,7 @@ mémorisé : une autre clé qui reprendrait la même lettre n'est pas utilisée 
 ## Branchement et débranchement à chaud
 
 - Clé branchée **après** le lancement : détectée en moins de 5 s, la sauvegarde démarre après 3 s
-  (le temps que Windows monte le volume). Si Windows lui a donné une autre lettre, FilesTimer la
+  (le temps que Windows monte le volume). Si Windows lui a donné une autre lettre, Backin-Time la
   retrouve grâce au numéro de série du volume et met la configuration à jour.
 - Clé **arrachée** pendant une sauvegarde, une restauration ou un nettoyage : l'opération s'arrête
   net avec un message clair, aucun instantané incomplet n'est enregistré (l'instantané n'est écrit
@@ -101,16 +101,16 @@ mémorisé : une autre clé qui reprendrait la même lettre n'est pas utilisée 
 
 Un disque BitLocker verrouillé est repéré (🔒) dans la liste des lecteurs. Un clic ouvre une fenêtre
 d'aide : « Ouvrir la fenêtre de déverrouillage » lance l'invite de Windows, où l'utilisateur saisit
-son **code PIN, son mot de passe ou sa clé de récupération** ; puis il clique sur **OK** et FilesTimer
+son **code PIN, son mot de passe ou sa clé de récupération** ; puis il clique sur **OK** et Backin-Time
 vérifie que le lecteur est ouvert (sinon il le dit et on peut recommencer). Le code n'est saisi que dans
-Windows : FilesTimer ne le voit ni ne l'enregistre. Si le disque de sauvegarde se verrouille ou est
+Windows : Backin-Time ne le voit ni ne l'enregistre. Si le disque de sauvegarde se verrouille ou est
 rebranché verrouillé, la fenêtre principale l'indique avec un bouton « Déverrouiller… » et une
 notification unique invite à agir ; la sauvegarde reprend dès que le disque est ouvert.
 Les autres chiffrements (VeraCrypt…) ne sont pas détectés : le disque doit être monté avant d'être choisi.
 
 ## Favoris des navigateurs et accès rapide
 
-Une source « Favoris et accès rapide » est ajoutée aux dossiers sauvegardés (désactivable dans les réglages). Avant chaque sauvegarde, FilesTimer en fait une copie de travail :
+Une source « Favoris et accès rapide » est ajoutée aux dossiers sauvegardés (désactivable dans les réglages). Avant chaque sauvegarde, Backin-Time en fait une copie de travail :
 
 - **Edge, Chrome, Brave, Vivaldi, Chromium** : fichier `Bookmarks` de chaque profil, plus un export `favoris.html` importable dans n'importe quel navigateur ;
 - **Firefox** : dernière sauvegarde interne des favoris (`bookmarkbackups`) et `places.sqlite` (copie au mieux si Firefox est ouvert) ;
@@ -120,7 +120,7 @@ Pour restaurer, choisissez un dossier de destination, puis réimportez le fichie
 
 ## Fichiers ouverts
 
-FilesTimer ne touche pas aux fichiers en cours d'utilisation : un fichier Office ouvert (présence de
+Backin-Time ne touche pas aux fichiers en cours d'utilisation : un fichier Office ouvert (présence de
 `~$…`), verrouillé par Windows ou modifié depuis moins de 5 s est ignoré, sa version précédente est
 conservée, et il est sauvegardé au passage suivant, une fois fermé. La lecture se fait en partage
 (aucun blocage pour Word, Excel…) et chaque copie est vérifiée (le fichier ne doit pas avoir changé).
@@ -139,8 +139,8 @@ Ajouter un décor fourni : déposer l'image dans `assets/skins/` et ajouter une 
 ## Plein écran et bouton Quitter
 
 L'application s'ouvre en plein écran (immersif). Le bouton **Quitter** en haut à droite ferme la
-fenêtre : FilesTimer continue en arrière-plan dans la zone de notification. Pour l'arrêter
-complètement : clic droit sur l'icône → « Quitter FilesTimer ».
+fenêtre : Backin-Time continue en arrière-plan dans la zone de notification. Pour l'arrêter
+complètement : clic droit sur l'icône → « Quitter Backin-Time ».
 
 ## Icône de la zone de notification
 
@@ -178,7 +178,7 @@ réduite dans la zone de notification.
 
 ## Purge et conservation
 
-Les sauvegardes s'accumulent ; FilesTimer en supprime certaines pour libérer de la place
+Les sauvegardes s'accumulent ; Backin-Time en supprime certaines pour libérer de la place
 (Paramètres → « 4. Conservation et espace »).
 
 - **Politique intelligente** (par défaut) : tout garder pendant 24 h, puis une sauvegarde par jour
@@ -196,7 +196,7 @@ empêche une sauvegarde et une purge de tourner en même temps sur la clé. La s
 
 ## État du projet et suite
 
-Version 0.5.0. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
+Version 0.6.0. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
 restauration (fichiers et dossiers, avec gestion des conflits), assistant de configuration,
 planification, purge et conservation, décor Aurore.
 
@@ -213,5 +213,5 @@ renommages, vérification d'intégrité de la clé.
   (une fois la signature en place) par le service de signature du projet. Aucune version signée n'est
   produite en dehors de ce workflow.
 - Rôles : l'auteur du dépôt est seul « committer » et « approbateur » des signatures.
-- **Confidentialité** : FilesTimer ne transmet aucune donnée à un serveur. Vos fichiers sont copiés
+- **Confidentialité** : Backin-Time ne transmet aucune donnée à un serveur. Vos fichiers sont copiés
   uniquement vers le support externe que vous avez choisi ; aucune télémétrie, aucun compte, aucun accès réseau.

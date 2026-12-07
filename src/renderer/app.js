@@ -580,7 +580,7 @@
     const spaceText = (r) =>
       !r ? 'Calcul de l’espace utilisé…'
         : r.error ? r.error
-        : `FilesTimer utilise ${fmtSize(r.usedBytes)} pour ${r.kept + r.deleted.length} ${plural(r.kept + r.deleted.length, 'sauvegarde', 'sauvegardes')}` + (r.totalBytes ? ` · ${fmtSize(r.freeBytes)} libres sur ${fmtSize(r.totalBytes)}` : '');
+        : `Backin-Time utilise ${fmtSize(r.usedBytes)} pour ${r.kept + r.deleted.length} ${plural(r.kept + r.deleted.length, 'sauvegarde', 'sauvegardes')}` + (r.totalBytes ? ` · ${fmtSize(r.freeBytes)} libres sur ${fmtSize(r.totalBytes)}` : '');
     if (!first) api.purgePreview(cfg.retention).then((r) => { space = r; const el = $('#space-info'); if (el) el.textContent = spaceText(r); });
     const sizeTxt = (d) => (d.size ? ` · ${fmtSize(d.free)} libres sur ${fmtSize(d.size)}` : '');
     const draw = () => {
@@ -625,8 +625,8 @@
       $('#modal-host').replaceChildren(
         h('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Réglages de sauvegarde' },
           h('div', { class: 'dlg', id: 'setup-dlg' },
-            h('h2', {}, first ? 'Bienvenue dans FilesTimer' : 'Réglages'),
-            h('p', {}, 'FilesTimer copie vos dossiers personnels sur un support externe et conserve chaque version : vous pourrez revenir dans le temps et récupérer ce qui a été supprimé ou déplacé.'),
+            h('h2', {}, first ? 'Bienvenue dans Backin-Time' : 'Réglages'),
+            h('p', {}, 'Backin-Time copie vos dossiers personnels sur un support externe et conserve chaque version : vous pourrez revenir dans le temps et récupérer ce qui a été supprimé ou déplacé.'),
             h('h3', {}, '1. Sur quel lecteur sauvegarder ?'),
             h('p', { style: 'font-size:12.5px;color:#666;margin:0 0 6px' }, 'Choisissez la lettre du lecteur externe (clé USB ou disque externe). Le disque de l’ordinateur n’est pas proposé : une sauvegarde au même endroit que les fichiers ne protège de rien.'),
             ...(loadingDrives ? [loading] : shown.length ? driveRows : [noDrive]),
@@ -639,7 +639,7 @@
             h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: cfg.autoBackup, onchange: (e) => { cfg.autoBackup = e.target.checked; } }), 'Sauvegarder automatiquement quand la clé USB est branchée'),
             h('label', { class: 'chk' }, 'Toutes les ', h('select', { 'aria-label': 'Fréquence', onchange: (e) => { cfg.intervalMin = Number(e.target.value); } },
               ...[[15, '15 minutes'], [30, '30 minutes'], [60, 'heure'], [240, '4 heures'], [1440, '24 heures']].map(([v, l]) => h('option', { value: v, selected: cfg.intervalMin === v }, l)))),
-            h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: cfg.launchAtLogin, onchange: (e) => { cfg.launchAtLogin = e.target.checked; } }), 'Démarrer FilesTimer avec Windows (en arrière-plan)'),
+            h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: cfg.launchAtLogin, onchange: (e) => { cfg.launchAtLogin = e.target.checked; } }), 'Démarrer Backin-Time avec Windows (en arrière-plan)'),
             h('h3', {}, 'Défilement et sons'),
             h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: cfg.sounds, onchange: (e) => { cfg.sounds = e.target.checked; S.cfg.sounds = cfg.sounds; if (cfg.sounds) sfx('click'); } }), 'Sons des boutons et des confirmations'),
             h('label', { class: 'chk', style: 'display:flex;align-items:center;gap:10px' }, 'Sensibilité ', h('input', { type: 'range', min: 1, max: 10, step: 1, value: cfg.wheelSens, 'aria-label': 'Sensibilité du défilement', style: 'flex:1', oninput: (e) => { cfg.wheelSens = Number(e.target.value); S.cfg.wheelSens = cfg.wheelSens; $('#wheel-val').textContent = cfg.wheelSens; } }), h('b', { id: 'wheel-val' }, String(cfg.wheelSens))),
@@ -712,7 +712,7 @@
     const btnClose = (label) => h('button', { type: 'button', class: 'btn', onclick: close }, label);
     if (r.error) return body.replaceChildren(h('h2', {}, 'Nettoyage impossible'), h('p', {}, r.error), foot(btnClose('Fermer')));
     if (!r.deleted.length) {
-      return body.replaceChildren(h('h2', {}, 'Rien à nettoyer'), h('p', {}, `Les ${r.kept} sauvegardes respectent la politique choisie. FilesTimer utilise ${fmtSize(r.usedBytes)}.`), foot(btnClose('Fermer')));
+      return body.replaceChildren(h('h2', {}, 'Rien à nettoyer'), h('p', {}, `Les ${r.kept} sauvegardes respectent la politique choisie. Backin-Time utilise ${fmtSize(r.usedBytes)}.`), foot(btnClose('Fermer')));
     }
     const times = r.deleted.map((d) => d.time);
     const go = h('button', { type: 'button', class: 'btn danger', onclick: async () => {
@@ -775,7 +775,7 @@
   // ---------- Disque chiffré (BitLocker) ----------
   /**
    * Invite l'utilisateur à déverrouiller son disque dans Windows (code PIN, mot de passe ou clé de
-   * récupération), puis à cliquer sur OK. FilesTimer ne voit jamais ces codes.
+   * récupération), puis à cliquer sur OK. Backin-Time ne voit jamais ces codes.
    */
   function openUnlock(drive, onUnlocked) {
     const close = () => ov.remove();
@@ -798,7 +798,7 @@
           h('li', {}, 'Cliquez sur « Ouvrir la fenêtre de déverrouillage ».'),
           h('li', {}, 'Dans la fenêtre Windows, saisissez votre code PIN ou votre mot de passe. Si vous les avez perdus, choisissez « Plus d’options » puis « Entrer la clé de récupération ».'),
           h('li', {}, 'Quand le disque est déverrouillé, revenez ici et cliquez sur OK.')),
-        h('p', { style: 'font-size:12px;color:#666' }, 'Le code est saisi uniquement dans Windows : FilesTimer ne le voit pas et ne l’enregistre pas.'),
+        h('p', { style: 'font-size:12px;color:#666' }, 'Le code est saisi uniquement dans Windows : Backin-Time ne le voit pas et ne l’enregistre pas.'),
         h('button', { type: 'button', class: 'btn', onclick: async () => { const r = await api.unlockDrive(drive.letter); if (r && r.error) { msg.hidden = false; msg.textContent = r.error; } } }, 'Ouvrir la fenêtre de déverrouillage'),
         msg,
         h('div', { class: 'foot' }, h('button', { type: 'button', class: 'btn', onclick: close }, 'Annuler'), ok)));
