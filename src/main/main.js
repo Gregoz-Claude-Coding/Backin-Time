@@ -313,7 +313,7 @@ function registerIpc() {
 
   ipcMain.handle('config:save', async (_e, patch) => {
     const allowed = {};
-    for (const k of ['destPath', 'destLabel', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens', 'skinDim', 'sounds']) if (k in patch) allowed[k] = patch[k];
+    for (const k of ['destPath', 'destLabel', 'lang', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens', 'skinDim', 'sounds']) if (k in patch) allowed[k] = patch[k];
     if (Array.isArray(allowed.sources)) allowed.sources = allowed.sources.map((x) => (x && x.id === EXTRAS_ID ? { ...x, path: extrasDir() } : x && x.id === BIN_ID ? { ...x, path: binDir() } : x));
     if ('destPath' in allowed) {
       const m = /^([a-zA-Z]):/.exec(String(allowed.destPath || ''));

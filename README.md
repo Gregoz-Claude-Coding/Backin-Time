@@ -154,6 +154,16 @@ ré-encodée en JPEG) : le fichier d'origine peut être déplacé. La croix sur 
 Ajouter un décor fourni : déposer l'image dans `assets/skins/` et ajouter une ligne à
 `assets/skins/skins.json`.
 
+## Interface et langues
+
+L'interface est organisée pour laisser la fenêtre de l'explorateur occuper toute la hauteur de l'écran :
+
+- **en haut à droite**, un groupe d'icônes : décor (fenêtre de choix du fond d'écran), langue (drapeau), réglages (engrenage) et quitter ;
+- **à gauche**, un dock d'actions : Sauvegarder, Restaurer, Annuler (et la date affichée) ;
+- **à droite**, la frise du temps : la date sélectionnée grossit nettement pour se distinguer des autres sauvegardes ; les deux flèches sont collées l'une à l'autre.
+
+Langues : français, English, Deutsch, Español, Italiano, Português, Nederlands, Polski, Română et Magyar (hongrois). La langue de Windows est utilisée au premier lancement (anglais si elle n'est pas gérée), puis le choix est mémorisé. Les textes de l'écran principal sont traduits ; les fenêtres de réglages et d'assistance, les notifications et le menu de l'icône de la zone de notification restent pour l'instant en français. Les traductions sont dans `src/renderer/i18n.js` (la clé est le texte français ; un texte absent s'affiche en français).
+
 ## Plein écran et bouton Quitter
 
 L'application s'ouvre en plein écran (immersif). Le bouton **Quitter** en haut à droite ferme la
@@ -214,7 +224,7 @@ empêche une sauvegarde et une purge de tourner en même temps sur la clé. La s
 
 ## État du projet et suite
 
-Version 0.8.3. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
+Version 0.9.0. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
 restauration (fichiers et dossiers, avec gestion des conflits), assistant de configuration,
 planification, purge et conservation, décor Aurore.
 
