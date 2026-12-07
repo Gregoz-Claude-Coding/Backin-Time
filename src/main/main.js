@@ -9,6 +9,7 @@ const { listRemovableDrives, driveDiag } = require('./drives');
 const engine = require('../engine');
 const { Skins } = require('./skins');
 const { EXTRAS_ID, EXTRAS_LABEL, stageExtras } = require('./extras');
+const { BIN_ID, BIN_LABEL, stageRecycleBin } = require('./recyclebin');
 
 const ICONS = path.join(__dirname, '..', '..', 'assets', 'icons');
 const ICON = path.join(ICONS, 'app.png');
@@ -44,9 +45,16 @@ function send(msg) {
 }
 
 const extrasDir = () => path.join(app.getPath('userData'), 'staging');
+const binDir = () => path.join(app.getPath('userData'), 'staging-corbeille');
 /** Ajoute (une fois) la source « Favoris et accès rapide » aux configurations existantes. */
 function ensureExtras(c) {
   if (!c.sources.some((s) => s.id === EXTRAS_ID)) c.sources.push({ id: EXTRAS_ID, label: EXTRAS_LABEL, path: extrasDir(), enabled: true });
+  return c;
+}
+
+/** Ajoute (une fois) la source « Corbeille » aux configurations existantes. */
+function ensureBin(c) {
+  if (!c.sources.some((s) => s.id === BIN_ID)) c.sources.push({ id: BIN_ID, label: BIN_LABEL, path: binDir(), enabled: true });
   return c;
 }
 
@@ -65,6 +73,7 @@ function defaultSources() {
     mk('pictures', 'Images', 'pictures'),
     mk('videos', 'Vidéos', 'videos'),
     mk('music', 'Musique', 'music'),
+    { id: BIN_ID, label: BIN_LABEL, path: binDir(), enabled: true },
     { id: EXTRAS_ID, label: EXTRAS_LABEL, path: extrasDir(), enabled: true },
   ].filter(Boolean);
 }
@@ -243,7 +252,7 @@ function registerIpc() {
   ipcMain.handle('state:get', async () => {
     const c = config.get();
     if (!c.sources.length) c.sources = defaultSources();
-    else if (!c.extrasAsked) Object.assign(c, config.set({ sources: ensureExtras(c).sources, extrasAsked: true }));
+    else if (!c.extrasAsked || !c.binAsked) Object.assign(c, config.set({ sources: ensureBin(c.extrasAsked ? c : ensureExtras(c)).sources, extrasAsked: true, binAsked: true }));
     const status = c.destPath ? await getStore().probe(c.destDev) : 'absent';
     const online = status === 'ok';
     return {
@@ -301,7 +310,7 @@ function registerIpc() {
   ipcMain.handle('config:save', (_e, patch) => {
     const allowed = {};
     for (const k of ['destPath', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens', 'skinDim', 'sounds']) if (k in patch) allowed[k] = patch[k];
-    if (Array.isArray(allowed.sources)) allowed.sources = allowed.sources.map((x) => (x && x.id === EXTRAS_ID ? { ...x, path: extrasDir() } : x));
+    if (Array.isArray(allowed.sources)) allowed.sources = allowed.sources.map((x) => (x && x.id === EXTRAS_ID ? { ...x, path: extrasDir() } : x && x.id === BIN_ID ? { ...x, path: binDir() } : x));
     if ('destPath' in allowed) {
       const m = /^([a-zA-Z]):/.exec(String(allowed.destPath || ''));
       if (process.platform === 'win32') {
@@ -463,7 +472,11 @@ else {
     skins = new Skins(app.getPath('userData'), config);
     scheduler = new Scheduler({
       config,
-      prepare: async () => { const x = config.get().sources.find((q) => q.id === EXTRAS_ID); if (x && x.enabled !== false) await stageExtras(x.path); },
+      prepare: async () => {
+        const on = (id) => config.get().sources.find((q) => q.id === id && q.enabled !== false);
+        if (on(EXTRAS_ID)) await stageExtras(on(EXTRAS_ID).path);
+        if (on(BIN_ID)) await stageRecycleBin(on(BIN_ID).path);
+      },
       onProgress: (p) => send({ type: 'progress', ...p }),
       onDone: (r) => send({ type: 'backup-done', ...r }),
       onState: (s) => {

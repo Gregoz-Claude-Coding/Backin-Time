@@ -17,3 +17,15 @@ test('stageExtras ne plante pas et crée le dossier', async () => {
   await stageExtras(d);
   assert.ok(fs.existsSync(d));
 });
+
+const { parse, layout } = require('../src/main/recyclebin');
+const { binOriginal } = require('../src/engine/restore');
+
+test('corbeille : rangement par emplacement d\'origine et restauration', () => {
+  assert.deepStrictEqual(parse('C:\\$Recycle.Bin\\S-1\\$R1.docx\tC:\\Users\\vous\\Desktop\tRapport\n'), [{ src: 'C:\\$Recycle.Bin\\S-1\\$R1.docx', from: 'C:\\Users\\vous\\Desktop', name: 'Rapport' }]);
+  assert.strictEqual(layout('C:\\Users\\vous\\Desktop', 'Rapport', 'C:\\$Recycle.Bin\\S-1\\$R1.docx'), 'C/Users/vous/Desktop/Rapport.docx');
+  assert.strictEqual(layout('C:\\Users\\vous\\Desktop', 'a.txt', 'x\\$R2.txt'), 'C/Users/vous/Desktop/a.txt');
+  assert.strictEqual(layout('\\\\serveur\\partage', 'a.txt', 'x'), null);
+  assert.strictEqual(binOriginal('C/Users/vous/Desktop/Rapport.docx'), 'C:\\Users\\vous\\Desktop\\Rapport.docx');
+  assert.throws(() => binOriginal('C/../x'));
+});

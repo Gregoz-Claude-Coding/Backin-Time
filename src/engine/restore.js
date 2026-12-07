@@ -10,6 +10,13 @@ const { toKey, safeJoin, assertSafeRel } = require('./paths');
  * @param {{root:string, rel:string}[]} items   éléments choisis (fichiers ou dossiers)
  * @param {{mode:'original'|'dir', targetDir?:string}} target
  */
+/** Corbeille : « C/Users/x/Bureau/a.txt » → « C:\\Users\\x\\Bureau\\a.txt » (emplacement d'origine). */
+function binOriginal(rel) {
+  const parts = rel.split('/');
+  if (!/^[A-Z]$/.test(parts[0]) || parts.length < 2) throw new Error('Emplacement d\'origine inconnu : ' + rel);
+  return path.win32.join(parts[0] + ':\\', ...assertSafeRel(parts.slice(1).join('/')));
+}
+
 function plan(manifest, items, target) {
   const view = new SnapshotView(manifest);
   const dirs = new Set();
@@ -24,7 +31,7 @@ function plan(manifest, items, target) {
     for (const [key, e] of view.subtree(topKey)) {
       const relFromRoot = key.slice(it.root.length + 1);
       let dst;
-      if (target.mode === 'original') dst = safeJoin(src.path, relFromRoot);
+      if (target.mode === 'original') dst = it.root === 'corbeille' ? binOriginal(relFromRoot) : safeJoin(src.path, relFromRoot);
       else {
         const relFromParent = parentRel ? relFromRoot.slice(parentRel.length + 1) : relFromRoot;
         dst = safeJoin(target.targetDir, relFromParent);
@@ -134,4 +141,5 @@ async function restore({ dest, snapshotId, items, target, conflict = 'keep-both'
   return result;
 }
 
-module.exports = { plan, preflight, restore };
+module.exports = {
+  binOriginal, plan, preflight, restore };

@@ -47,6 +47,7 @@ class Config {
     if (!(String(next.skin) === 'aurore' || /^[\w-]+$/.test(String(next.skin)) && !String(next.skin).startsWith('custom-') || next.customSkins.some((x) => x.id === next.skin))) next.skin = 'aurore';
     next.sounds = next.sounds !== false;
     next.extrasAsked = !!next.extrasAsked;
+    next.binAsked = !!next.binAsked;
     next.wheelSens = Math.max(1, Math.min(10, Math.round(Number(next.wheelSens) || 7)));
     next.destDev = String(next.destDev || '');
     next.intervalMin = Math.max(5, Math.min(1440, Number(next.intervalMin) || 60));

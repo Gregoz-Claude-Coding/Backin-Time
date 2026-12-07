@@ -262,7 +262,10 @@
     if (!list.length) {
       w.grid.replaceChildren();
       w.files.querySelector('.empty')?.remove();
-      w.files.append(h('div', { class: 'empty' }, w.entries.length ? 'Aucun résultat.' : live ? 'Ce dossier est vide.' : 'Ce dossier est vide, ou n’existait pas à cette date.'));
+      const binEmpty = S.root === 'corbeille' && !w.entries.length;
+      w.files.append(h('div', { class: 'empty' }, binEmpty
+        ? 'La corbeille était vide à cette date. Fichier supprimé puis corbeille vidée ? Remontez encore dans le temps (molette ou flèches) : il réapparaîtra dans son dossier d’origine (Bureau, Documents…) tant qu’il existait lors d’une sauvegarde.'
+        : w.entries.length ? 'Aucun résultat.' : live ? 'Ce dossier est vide.' : 'Ce dossier est vide, ou n’existait pas à cette date.'));
     } else {
       w.files.querySelector('.empty')?.remove();
       w.grid.replaceChildren(
@@ -418,6 +421,7 @@
     const snap = snapAt(S.pos);
     const items = [...S.sel.values()].map((e) => ({ root: S.root, rel: e.rel }));
     let target = { mode: 'original' };
+    if (S.root === 'corbeille' && mode !== 'dir') toast('Les éléments seront remis à leur emplacement d’origine.');
     if (S.root === 'extras') { mode = 'dir'; toast('Choisissez un dossier : vous y retrouverez vos favoris à réimporter.'); }
     if (mode === 'dir') {
       const dir = await api.pickFolder({ title: 'Restaurer vers…' });

@@ -108,6 +108,12 @@ rebranché verrouillé, la fenêtre principale l'indique avec un bouton « Déve
 notification unique invite à agir ; la sauvegarde reprend dès que le disque est ouvert.
 Les autres chiffrements (VeraCrypt…) ne sont pas détectés : le disque doit être monté avant d'être choisi.
 
+## Corbeille
+
+Une source « Corbeille » apparaît dans la liste des dossiers : à chaque sauvegarde, le contenu de la corbeille Windows est conservé, classé par emplacement d'origine. Pour récupérer un fichier supprimé par erreur, ouvrez « Corbeille », choisissez-le et cliquez sur **Restaurer** : il revient à l'endroit d'où il a été supprimé.
+
+Si la corbeille a été vidée, remontez simplement plus loin dans le temps : soit une sauvegarde plus ancienne contient encore la corbeille avec le fichier, soit le fichier est visible dans son dossier d'origine (Bureau, Documents…) à une date antérieure à sa suppression. Pour garder la sauvegarde légère, les éléments de la corbeille sont reliés (liens physiques) sans copie quand c'est possible ; sinon la copie est plafonnée à 1 Go par sauvegarde.
+
 ## Favoris des navigateurs et accès rapide
 
 Une source « Favoris et accès rapide » est ajoutée aux dossiers sauvegardés (désactivable dans les réglages). Avant chaque sauvegarde, Backin-Time en fait une copie de travail :
@@ -196,7 +202,7 @@ empêche une sauvegarde et une purge de tourner en même temps sur la clé. La s
 
 ## État du projet et suite
 
-Version 0.6.1. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
+Version 0.7.0. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
 restauration (fichiers et dossiers, avec gestion des conflits), assistant de configuration,
 planification, purge et conservation, décor Aurore.
 
