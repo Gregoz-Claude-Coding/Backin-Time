@@ -81,6 +81,13 @@ function createWindow() {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   // La croix ferme réellement la fenêtre (le moteur de rendu est détruit : ~0 Mo et 0 % CPU),
   // mais l'application reste en tâche de fond avec son icône dans la zone de notification.
+  // Sans icône de notification, on ne détruit pas la fenêtre : on la réduit (sinon plus aucun moyen de la rouvrir).
+  win.on('close', (e) => {
+    if (!quitting && !tray && config.isConfigured()) {
+      e.preventDefault();
+      win.minimize();
+    }
+  });
   win.on('closed', () => {
     win = null;
     if (!quitting && tray && config.isConfigured() && !notifiedTray) {
@@ -100,9 +107,14 @@ function showWindow() {
 }
 
 function createTray() {
-  if (!fs.existsSync(ICON)) return;
   trayIcons = { idle: trayImg('tray-idle'), off: trayImg('tray-off'), sync: Array.from({ length: 12 }, (_, i) => trayImg('tray-sync-' + String(i).padStart(2, '0'))) };
-  tray = new Tray(trayIcons.off);
+  if (trayIcons.off.isEmpty()) return console.error('Icônes de la zone de notification introuvables');
+  try {
+    tray = new Tray(trayIcons.off);
+  } catch (e) {
+    console.error('Tray', e);
+    return;
+  }
   updateTray();
   tray.setContextMenu(
     Menu.buildFromTemplate([
