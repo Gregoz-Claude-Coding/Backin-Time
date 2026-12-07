@@ -9,39 +9,40 @@
 <body>
 <div id="bg"></div>
 <div id="drag"></div>
-<div id="winctl">
-  <button type="button" id="btn-close" title="Ferme la fenêtre : Backin-Time continue de sauvegarder en arrière-plan (icône près de l'horloge)"><span aria-hidden="true">&#x23FB;</span> Quitter</button>
-</div>
 <div id="viewport">
   <div id="stage">
     <div id="brand">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#8fc4ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l3 2"/></svg>
       <span>Backin-Time</span>
     </div>
-    <div id="skins"></div>
-    <div id="status-chip"></div>
-    <div id="actions">
-      <button type="button" id="btn-backup" class="pill">Sauvegarder maintenant</button>
-      <button type="button" id="btn-settings" class="pill">Réglages</button>
+    <div id="cluster">
+      <button type="button" class="ib" id="btn-skins" data-i18n-label="Choisir le décor"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="8" cy="10" r="1.2" fill="currentColor"/><circle cx="12" cy="7.5" r="1.2" fill="currentColor"/><circle cx="16" cy="10" r="1.2" fill="currentColor"/><path d="M12 21c-1.5 0-2-1.2-1.2-2.2.9-1.1.4-2.3-.9-2.3H8"/></svg></button>
+      <button type="button" class="ib" id="btn-lang" data-i18n-label="Choisir la langue"><span class="fl" id="cur-flag"></span></button>
+      <button type="button" class="ib" id="btn-settings" data-i18n-label="Réglages"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5h0a1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+      <button type="button" class="ib quit" id="btn-close" data-i18n-label="Quitter" data-i18n-title="Ferme la fenêtre : Backin-Time continue de sauvegarder en arrière-plan (icône près de l’horloge)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v9"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/></svg></button>
     </div>
-    <button type="button" id="btn-older" class="round" aria-label="Remonter dans le temps"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
+    <div id="dock">
+      <button type="button" class="dk" id="btn-backup" data-i18n-title="Sauvegarder maintenant"><span class="c"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 20h16"/></svg></span><span class="l" data-i18n="Sauvegarder">Sauvegarder</span></button>
+      <i class="sep"></i>
+      <button type="button" class="dk primary" id="btn-restore"><span class="c"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/></svg></span><span class="l" data-i18n="Restaurer">Restaurer</span></button>
+      <button type="button" class="dk" id="btn-cancel"><span class="c"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></span><span class="l" data-i18n="Annuler">Annuler</span></button>
+      <span id="curdate"></span>
+    </div>
+    <div id="status-chip"></div>
+    <button type="button" id="btn-older" class="round" data-i18n-label="Remonter dans le temps"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
+    <button type="button" id="btn-newer" class="round" data-i18n-label="Revenir vers le présent"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
     <div id="timeline-line"></div>
     <div id="timeline"></div>
-    <button type="button" id="btn-newer" class="round" aria-label="Revenir vers le présent"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
     <div id="windows"></div>
     <div id="banner" hidden></div>
     <div id="toast" hidden></div>
-    <div id="bar">
-      <button type="button" id="btn-cancel" class="pill big">Annuler</button>
-      <span id="curdate"></span>
-      <button type="button" id="btn-restore" class="pill big primary">Restaurer</button>
-    </div>
-    <div id="hint">Molette vers l’avant : remonter dans le temps · Molette vers l’arrière : revenir au présent · Clic droit sur un fichier : restaurer</div>
+    <div id="hint" data-i18n="Molette vers l’avant : remonter dans le temps · Molette vers l’arrière : revenir au présent · Clic droit sur un fichier : restaurer"></div>
     <div id="ctx" hidden></div>
     <div id="modal-host"></div>
   </div>
 </div>
 <script src="mock-api.js"></script>
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

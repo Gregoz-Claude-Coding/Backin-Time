@@ -22,31 +22,39 @@
   }
 
   // ---------- Mise en forme ----------
-  const fDay = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
-  const fHour = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
-  const fShort = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' });
-  const fShortY = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+  const t = (fr, v) => I18N.t(fr, v);
+  const tn = (n, one, many) => I18N.tn(n, one, many);
+  let fDay, fHour, fShort, fShortY;
+  function initFormats() {
+    const L = I18N.locale;
+    fDay = new Intl.DateTimeFormat(L, { weekday: 'long', day: 'numeric', month: 'long' });
+    fHour = new Intl.DateTimeFormat(L, { hour: '2-digit', minute: '2-digit' });
+    fShort = new Intl.DateTimeFormat(L, { day: 'numeric', month: 'short' });
+    fShortY = new Intl.DateTimeFormat(L, { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+  initFormats();
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   const fullDate = (t) => cap(fDay.format(t)) + ' · ' + fHour.format(t);
-  function tickLabel(t) {
-    const d = new Date(t);
+  function tickLabel(ms) {
+    const d = new Date(ms);
     const today = new Date();
     const mid = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
     const diff = Math.round((mid(today) - mid(d)) / 86400000);
-    if (diff === 0) return 'Auj. ' + fHour.format(d);
-    if (diff === 1) return 'Hier ' + fHour.format(d);
+    if (diff === 0) return t('Auj.') + ' ' + fHour.format(d);
+    if (diff === 1) return t('Hier') + ' ' + fHour.format(d);
     if (d.getFullYear() === today.getFullYear()) return fShort.format(d) + ' ' + fHour.format(d);
     return fShortY.format(d);
   }
   function fmtSize(n) {
-    if (n < 1024) return n + ' o';
-    const u = ['Ko', 'Mo', 'Go', 'To'];
+    const fr = I18N.lang === 'fr';
+    if (n < 1024) return n + (fr ? ' o' : ' B');
+    const u = fr ? ['Ko', 'Mo', 'Go', 'To'] : ['KB', 'MB', 'GB', 'TB'];
     let i = -1;
     do {
       n /= 1024;
       i++;
     } while (n >= 1024 && i < u.length - 1);
-    return n.toFixed(n < 10 ? 1 : 0).replace('.', ',') + ' ' + u[i];
+    return n.toLocaleString(I18N.locale, { minimumFractionDigits: 0, maximumFractionDigits: n < 10 ? 1 : 0 }) + ' ' + u[i];
   }
   const plural = (n, a, b) => (n > 1 ? b : a);
 
@@ -146,19 +154,19 @@
     const w = { idx, key: '', el: null };
     const title = h('b', {}, '');
     const chip = h('span', { class: 'chip' }, '');
-    const btnRestore = h('button', { type: 'button', class: 'tbtn primary', onclick: () => doRestore('original') }, 'Restaurer');
-    const btnRestoreTo = h('button', { type: 'button', class: 'tbtn plain', onclick: () => doRestore('dir') }, 'Restaurer vers…');
+    const btnRestore = h('button', { type: 'button', class: 'tbtn primary', onclick: () => doRestore('original') }, t('Restaurer'));
+    const btnRestoreTo = h('button', { type: 'button', class: 'tbtn plain', onclick: () => doRestore('dir') }, t('Restaurer vers…'));
     const selText = h('span', { class: 'seltext' }, '');
-    const back = h('button', { type: 'button', class: 'nav', 'aria-label': 'Dossier parent', onclick: () => navigate(S.path.split('/').slice(0, -1).join('/')) }, '↑');
+    const back = h('button', { type: 'button', class: 'nav', 'aria-label': t('Dossier parent'), onclick: () => navigate(S.path.split('/').slice(0, -1).join('/')) }, '↑');
     const crumbs = h('div', { class: 'crumbs' });
-    const search = h('input', { type: 'text', class: 'search', placeholder: 'Rechercher dans ce dossier', 'aria-label': 'Rechercher', oninput: (e) => { S.filter = e.target.value.toLowerCase(); redrawFront(); } });
+    const search = h('input', { type: 'text', class: 'search', placeholder: t('Rechercher dans ce dossier'), 'aria-label': t('Rechercher'), oninput: (e) => { S.filter = e.target.value.toLowerCase(); redrawFront(); } });
     const side = h('div', { class: 'side' });
     const grid = h('div', { class: 'grid' });
-    const files = h('div', { class: 'files' }, h('button', { type: 'button', class: 'bgclick', 'aria-label': 'Désélectionner', onclick: () => clearSel() }), grid);
+    const files = h('div', { class: 'files' }, h('button', { type: 'button', class: 'bgclick', 'aria-label': t('Désélectionner'), onclick: () => clearSel() }), grid);
     const status = h('div', { class: 'status' }, '');
     const el = h('div', { class: 'win' },
       h('div', { class: 'titlebar' }, h('span', { class: 'fold' }), title, chip),
-      h('div', { class: 'toolbar' }, btnRestore, btnRestoreTo, h('span', { class: 'grow' }), selText),
+      h('div', { class: 'toolbar' }, btnRestoreTo, h('span', { class: 'grow' }), selText),
       h('div', { class: 'addr' }, back, crumbs, search),
       h('div', { class: 'body' }, side, files),
       status
@@ -188,25 +196,26 @@
       const d = i - S.pos;
       const s = w.el.style;
       if (d < 0) {
-        s.transform = 'translateY(160px) scale(1.25)'; s.opacity = 0; s.filter = ''; s.zIndex = 50 + i;
-      } else if (d <= 5) {
-        s.transform = `translateY(${-28 * d}px) scale(${(1 - 0.05 * d).toFixed(3)})`;
-        s.opacity = (1 - 0.07 * d).toFixed(2);
-        s.filter = `brightness(${(1 - 0.09 * d).toFixed(2)})`;
+        s.transform = 'translateY(120px) scale(1.12)'; s.opacity = 0; s.filter = ''; s.zIndex = 50 + i;
+      } else if (d <= 3) {
+        // Les fenêtres plus anciennes se découvrent par le haut, comme une pile : 16 px de décalage chacune.
+        s.transform = `translateY(${-16 * d}px) scale(${(1 - 0.03 * d).toFixed(3)})`;
+        s.opacity = (1 - 0.17 * d).toFixed(2);
+        s.filter = `brightness(${(1 - 0.08 * d).toFixed(2)})`;
         s.zIndex = 100 - d;
       } else {
-        s.transform = 'translateY(-168px) scale(.7)'; s.opacity = 0; s.filter = ''; s.zIndex = 1;
+        s.transform = 'translateY(-56px) scale(.9)'; s.opacity = 0; s.filter = ''; s.zIndex = 1;
       }
       w.el.classList.toggle('front', d === 0);
       w.el.setAttribute('aria-hidden', d === 0 ? 'false' : 'true');
       w.el.inert = d !== 0;
-      w.chip.textContent = i === 0 ? 'Maintenant · état actuel du disque' : fullDate(snapAt(i).time);
-      w.title.textContent = rootObj() ? rootObj().label : '';
+      w.chip.textContent = i === 0 ? t('Maintenant · état actuel du disque') : fullDate(snapAt(i).time);
+      w.title.textContent = rootObj() ? t(rootObj().label) : '';
     }
   }
 
   function crumbParts() {
-    return [{ label: rootObj().label, path: '' }].concat(
+    return [{ label: t(rootObj().label), path: '' }].concat(
       S.path.split('/').filter(Boolean).map((seg, i, arr) => ({ label: seg, path: arr.slice(0, i + 1).join('/') }))
     );
   }
@@ -222,27 +231,27 @@
     w.crumbs.replaceChildren(...kids);
     w.back.disabled = !S.path;
     // barre latérale : dossiers sauvegardés
-    const side = [h('div', { class: 'h' }, 'Dossiers sauvegardés')];
+    const side = [h('div', { class: 'h' }, t('Dossiers sauvegardés'))];
     for (const src of enabledSources()) {
-      side.push(h('button', { type: 'button', class: src.id === S.root ? 'on' : '', onclick: () => { S.root = src.id; S.path = ''; clearSel(true); reloadFront(); } }, src.label));
+      side.push(h('button', { type: 'button', class: src.id === S.root ? 'on' : '', onclick: () => { S.root = src.id; S.path = ''; clearSel(true); reloadFront(); } }, t(src.label)));
     }
-    side.push(h('div', { class: 'h' }, 'Support'));
-    side.push(h('div', { class: 'usb' }, S.cfg.destPath ? `${S.cfg.destLabel ? '« ' + S.cfg.destLabel + ' » ' : 'Lecteur '}(${S.cfg.destPath.slice(0, 2)})${S.user ? ' · ' + S.user : ''}` : '—'));
+    side.push(h('div', { class: 'h' }, t('Support')));
+    side.push(h('div', { class: 'usb' }, S.cfg.destPath ? `${S.cfg.destLabel ? '« ' + S.cfg.destLabel + ' » ' : t('Lecteur') + ' '}(${S.cfg.destPath.slice(0, 2)})${S.user ? ' · ' + S.user : ''}` : '—'));
     w.side.replaceChildren(...side);
     // boutons selon contexte
     const live = w.idx === 0;
     w.btnRestore.disabled = live || S.sel.size === 0;
     w.btnRestoreTo.disabled = live || S.sel.size === 0;
     w.selText.textContent = live
-      ? 'Remontez dans le temps pour restaurer'
+      ? t('Remontez dans le temps pour restaurer')
       : S.sel.size
-      ? `${S.sel.size} ${plural(S.sel.size, 'élément sélectionné', 'éléments sélectionnés')}`
-      : 'Aucune sélection';
+      ? tn(S.sel.size, '{n} élément sélectionné', '{n} éléments sélectionnés')
+      : t('Aucune sélection');
     if (w.search.value !== S.filter) w.search.value = S.filter;
   }
 
   function sortEntries(list) {
-    return list.slice().sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name, 'fr', { numeric: true, sensitivity: 'base' }) : a.isDir ? -1 : 1));
+    return list.slice().sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name, I18N.locale, { numeric: true, sensitivity: 'base' }) : a.isDir ? -1 : 1));
   }
 
   function iconFor(e) {
@@ -265,7 +274,7 @@
       const binEmpty = S.root === 'corbeille' && !w.entries.length;
       w.files.append(h('div', { class: 'empty' }, binEmpty
         ? 'La corbeille était vide à cette date. Fichier supprimé puis corbeille vidée ? Remontez encore dans le temps (molette ou flèches) : il réapparaîtra dans son dossier d’origine (Bureau, Documents…) tant qu’il existait lors d’une sauvegarde.'
-        : w.entries.length ? 'Aucun résultat.' : live ? 'Ce dossier est vide.' : 'Ce dossier est vide, ou n’existait pas à cette date.'));
+        : w.entries.length ? t('Aucun résultat.') : live ? t('Ce dossier est vide.') : t('Ce dossier est vide, ou n’existait pas à cette date.')));
     } else {
       w.files.querySelector('.empty')?.remove();
       w.grid.replaceChildren(
@@ -277,14 +286,14 @@
             onclick: (ev) => { ev.stopPropagation(); select(e, ev.ctrlKey || ev.metaKey); },
             ondblclick: () => { if (e.isDir) navigate(e.rel); },
             oncontextmenu: (ev) => { ev.preventDefault(); ev.stopPropagation(); if (!S.sel.has(e.rel)) select(e, false); openMenu(ev); },
-          }, iconFor(e), h('span', { class: 'nm' }, e.name), !live && e.missingNow ? h('span', { class: 'tag' }, 'Supprimé depuis') : null);
+          }, iconFor(e), h('span', { class: 'nm' }, e.name), !live && e.missingNow ? h('span', { class: 'tag' }, t('Supprimé depuis')) : null);
           if (!e.isDir && IMG.has(extOf(e.name))) loadThumb(w, e, cell.querySelector('.ico-img'));
           return cell;
         })
       );
     }
-    w.status.textContent = `${w.entries.length} ${plural(w.entries.length, 'élément', 'éléments')}` +
-      (!live && w.entries.some((e) => e.missingNow) ? ` · ${w.entries.filter((e) => e.missingNow).length} supprimé(s) depuis` : '');
+    w.status.textContent = tn(w.entries.length, '{n} élément', '{n} éléments') +
+      (!live && w.entries.some((e) => e.missingNow) ? ' · ' + tn(w.entries.filter((e) => e.missingNow).length, '{n} supprimé depuis', '{n} supprimés depuis') : '');
   }
 
   async function loadThumb(w, e, node) {
@@ -348,26 +357,26 @@
   }
 
   function renderBar() {
-    $('#curdate').textContent = S.pos === 0 ? 'Maintenant' : fullDate(snapAt(S.pos).time);
+    $('#curdate').textContent = S.pos === 0 ? t('Maintenant') : tickLabel(snapAt(S.pos).time);
     const live = S.pos === 0;
     $('#btn-restore').disabled = live || S.sel.size === 0;
   }
 
   function renderTimeline() {
     const n = total();
-    const span = 448;
+    const span = 520;
     const spacing = n > 1 ? Math.min(64, span / (n - 1)) : 0;
     const step = spacing ? Math.max(1, Math.ceil(26 / spacing)) : 1;
     const line = $('#timeline-line');
     line.style.height = Math.max(spacing * (n - 1), 2) + 'px';
-    line.style.top = 242 + span - spacing * (n - 1) + 'px';
+    line.style.top = 150 + span - spacing * (n - 1) + 'px';
     const kids = [];
     for (let i = 0; i < n; i++) {
       const on = i === S.pos;
       if (!on && i % step !== 0 && i !== n - 1) continue;
       const mini = !on && spacing < 26 && i % step !== 0;
-      const label = i === 0 ? 'Maintenant' : tickLabel(snapAt(i).time);
-      kids.push(h('button', { type: 'button', class: (on ? 'on ' : '') + (mini ? 'mini' : ''), style: `top:${242 + span - i * spacing - 12}px`, 'aria-label': label, 'aria-current': on ? 'true' : null, onclick: () => setPos(i) }, h('span', { class: 't' }, label), h('span', { class: 'd' })));
+      const label = i === 0 ? t('Maintenant') : tickLabel(snapAt(i).time);
+      kids.push(h('button', { type: 'button', class: (on ? 'on ' : '') + (mini ? 'mini' : ''), style: `top:${150 + span - i * spacing - 12}px`, 'aria-label': label, 'aria-current': on ? 'true' : null, onclick: () => setPos(i) }, h('span', { class: 't' }, label), h('span', { class: 'd' })));
     }
     $('#timeline').replaceChildren(...kids);
     $('#btn-older').disabled = S.pos >= n - 1;
@@ -416,13 +425,28 @@
   document.addEventListener('click', closeMenu);
 
   // ---------- Restauration ----------
+  /** Favoris et accès rapide : remise en place automatique dans le profil, sans choisir de dossier. */
+  async function restoreExtras(snap, items) {
+    S.busy = true;
+    toast('Remise en place de vos favoris et de l’accès rapide…');
+    try {
+      const r = await api.restoreExtras({ snapshotId: snap.id, items });
+      if (r.aborted) toast('Restauration interrompue : la clé a été retirée. Rebranchez-la et recommencez.', true);
+      else if (r.error) toast('Restauration impossible : ' + r.error, true);
+      else { sfx(r.errors.length || r.blocked.length ? 'error' : 'ok'); toast(r.message, !!(r.errors.length || r.blocked.length)); clearSel(); }
+    } catch (err) {
+      toast('Restauration impossible : le support de sauvegarde n’est plus accessible.', true);
+    }
+    S.busy = false;
+  }
+
   async function doRestore(mode) {
     if (S.pos === 0 || !S.sel.size || S.busy) return;
     const snap = snapAt(S.pos);
     const items = [...S.sel.values()].map((e) => ({ root: S.root, rel: e.rel }));
     let target = { mode: 'original' };
     if (S.root === 'corbeille' && mode !== 'dir') toast('Les éléments seront remis à leur emplacement d’origine.');
-    if (S.root === 'extras') { mode = 'dir'; toast('Choisissez un dossier : vous y retrouverez vos favoris à réimporter.'); }
+    if (S.root === 'extras') return restoreExtras(snap, items);
     if (mode === 'dir') {
       const dir = await api.pickFolder({ title: 'Restaurer vers…' });
       if (!dir) return;
@@ -498,11 +522,11 @@
     chip.className = S.online ? '' : 'off';
     if (progress) {
       const pct = progress.total ? Math.round((progress.done / progress.total) * 100) : 0;
-      chip.replaceChildren(h('span', { class: 'dot' }), progress.phase === 'scan' ? 'Analyse des dossiers…' : `Sauvegarde ${progress.done} / ${progress.total}`, h('span', { class: 'bar' }, h('i', { style: `width:${pct}%` })));
+      chip.replaceChildren(h('span', { class: 'dot' }), progress.phase === 'scan' ? t('Analyse des dossiers…') : t('Sauvegarde {done} / {total}', { done: progress.done, total: progress.total }), h('span', { class: 'bar' }, h('i', { style: `width:${pct}%` })));
       return;
     }
     const last = S.snaps[0];
-    chip.replaceChildren(h('span', { class: 'dot' }), S.online ? (last ? `Dernière sauvegarde : ${tickLabel(last.time)}` : 'Aucune sauvegarde pour l’instant') : S.locked ? 'Disque verrouillé (BitLocker)' : 'Support de sauvegarde absent');
+    chip.replaceChildren(h('span', { class: 'dot' }), S.online ? (last ? t('Dernière sauvegarde : {t}', { t: tickLabel(last.time) }) : t('Aucune sauvegarde pour l’instant')) : S.locked ? t('Disque verrouillé (BitLocker)') : t('Support de sauvegarde absent'));
     $('#btn-backup').disabled = !S.online || S.running;
     const banner = $('#banner');
     banner.hidden = S.online;
@@ -838,10 +862,6 @@
     }
     if (cur && !cur.custom) bg.style.backgroundImage = builtinUrl(cur.file);
     bg.style.setProperty('--dim', String((info.dim || 0) / 100));
-    $('#skins').replaceChildren(
-      h('div', { class: 'label' }, 'Décor'),
-      h('button', { type: 'button', class: 'skin-btn', onclick: openSkins, title: 'Changer le décor ou ajouter votre image' }, cur ? cur.label : 'Décor', h('span', { class: 'chev', 'aria-hidden': 'true' }, '▾'))
-    );
   }
 
   async function openSkins() {
@@ -895,11 +915,42 @@
     draw();
   }
 
+  // ---------- Langue ----------
+  /** Applique les textes fixes de la page (data-i18n, data-i18n-label, data-i18n-title) et le drapeau courant. */
+  function applyStaticI18n() {
+    document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
+    document.querySelectorAll('[data-i18n-label]').forEach((el) => { const v = t(el.dataset.i18nLabel); el.setAttribute('aria-label', v); if (!el.dataset.i18nTitle) el.title = v; });
+    document.querySelectorAll('[data-i18n-title]').forEach((el) => { el.title = t(el.dataset.i18nTitle); });
+    const cur = I18N.LANGS.find((l) => l.id === I18N.lang);
+    if (cur) $('#cur-flag').style.background = cur.flag;
+  }
+  function closeLang() { const p = $('#lang-pop'); if (p) p.remove(); $('#btn-lang').classList.remove('on'); }
+  function toggleLang() {
+    if ($('#lang-pop')) return closeLang();
+    $('#btn-lang').classList.add('on');
+    const pop = h('div', { id: 'lang-pop', role: 'menu', 'aria-label': t('Langue') }, h('div', { class: 'h' }, t('Langue')),
+      I18N.LANGS.map((l) => h('button', { type: 'button', role: 'menuitemradio', 'aria-checked': String(l.id === I18N.lang), class: l.id === I18N.lang ? 'on' : '', onclick: () => setLanguage(l.id) }, h('span', { class: 'fl', style: 'background:' + l.flag }), l.name)));
+    $('#stage').append(pop);
+  }
+  async function setLanguage(id) {
+    closeLang();
+    I18N.set(id);
+    S.cfg.lang = id;
+    initFormats();
+    applyStaticI18n();
+    api.saveConfig({ lang: id }).catch(() => {});
+    // On reconstruit les fenêtres : leurs textes sont fixés à la création.
+    for (const [, w] of S.wins) w.el.remove();
+    S.wins.clear();
+    if (S.cfg.sources && S.rootOk && S.rootOk()) { ensureWindows(); applyStack(); renderTimeline(); renderBar(); renderStatus(); await reloadFront(); }
+  }
+
   // ---------- Démarrage ----------
   async function boot() {
     fit();
     const st = await api.getState();
     S.cfg = st.config; S.user = st.user;
+    I18N.set(S.cfg.lang || I18N.detect()); initFormats(); applyStaticI18n();
     S.online = st.online;
     S.locked = !!st.locked;
     S.running = st.running;
@@ -912,6 +963,9 @@
     $('#btn-restore').onclick = () => doRestore('original');
     $('#btn-backup').onclick = () => backupNow();
     $('#btn-settings').onclick = () => openSetup(false);
+    $('#btn-skins').onclick = () => openSkins();
+    $('#btn-lang').onclick = (e) => { e.stopPropagation(); toggleLang(); };
+    document.addEventListener('click', (e) => { if (!e.target.closest('#lang-pop') && !e.target.closest('#btn-lang')) closeLang(); });
 
     // Molette vers l'avant (deltaY < 0) = remonter dans le temps.
     // Molette de souris : un cran = un pas. Pavé tactile : le défilement est continu et prolongé par

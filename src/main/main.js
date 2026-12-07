@@ -9,6 +9,7 @@ const { listRemovableDrives, quickDrives, driveDiag } = require('./drives');
 const engine = require('../engine');
 const { Skins } = require('./skins');
 const { EXTRAS_ID, EXTRAS_LABEL, stageExtras } = require('./extras');
+const { applyExtras, summary: extrasSummary } = require('./extras-restore');
 const { BIN_ID, BIN_LABEL, stageRecycleBin } = require('./recyclebin');
 
 const ICONS = path.join(__dirname, '..', '..', 'assets', 'icons');
@@ -312,7 +313,7 @@ function registerIpc() {
 
   ipcMain.handle('config:save', async (_e, patch) => {
     const allowed = {};
-    for (const k of ['destPath', 'destLabel', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens', 'skinDim', 'sounds']) if (k in patch) allowed[k] = patch[k];
+    for (const k of ['destPath', 'destLabel', 'lang', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens', 'skinDim', 'sounds']) if (k in patch) allowed[k] = patch[k];
     if (Array.isArray(allowed.sources)) allowed.sources = allowed.sources.map((x) => (x && x.id === EXTRAS_ID ? { ...x, path: extrasDir() } : x && x.id === BIN_ID ? { ...x, path: binDir() } : x));
     if ('destPath' in allowed) {
       const m = /^([a-zA-Z]):/.exec(String(allowed.destPath || ''));
@@ -395,6 +396,25 @@ function registerIpc() {
       conflict: ['replace', 'keep-both', 'skip'].includes(conflict) ? conflict : 'keep-both',
     });
     return res;
+  });
+
+  // Favoris et accès rapide : remis automatiquement dans le profil de l'utilisateur, sans rien demander.
+  ipcMain.handle('extras:restore', async (_e, { snapshotId, items }) => {
+    const tmp = path.join(app.getPath('userData'), 'restore-tmp');
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.mkdirSync(tmp, { recursive: true });
+      // On restaure chaque groupe en entier (Edge, Firefox, Acces-rapide, Liens…) pour conserver l'arborescence.
+      const tops = [...new Set((items || []).map((i) => String(i.rel).split('/')[0]).filter(Boolean))];
+      const res = await engine.restore({ dest: config.get().destPath, snapshotId, items: tops.map((rel) => ({ root: EXTRAS_ID, rel })), target: { mode: 'dir', targetDir: tmp }, conflict: 'replace' });
+      if (res.aborted) return { aborted: res.aborted };
+      const r = await applyExtras(tmp);
+      return { ...r, message: extrasSummary(r) };
+    } catch (e) {
+      return { error: e.message || String(e) };
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   const policyOf = (p) => ({

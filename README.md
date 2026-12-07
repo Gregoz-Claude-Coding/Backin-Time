@@ -134,7 +134,7 @@ Une source « Favoris et accès rapide » est ajoutée aux dossiers sauvegardés
 - **Firefox** : dernière sauvegarde interne des favoris (`bookmarkbackups`) et `places.sqlite` (copie au mieux si Firefox est ouvert) ;
 - **Accès rapide de l'Explorateur** : fichiers de destinations automatiques/personnalisées, liste lisible `Acces-rapide.txt` et dossier « Liens ».
 
-Pour restaurer, choisissez un dossier de destination, puis réimportez le fichier voulu depuis le navigateur.
+La restauration est **automatique** et ne pose aucune question : un clic sur « Restaurer » remet les favoris dans le profil de l'utilisateur (l'ancien fichier est gardé en `.avant-restauration`) et épingle de nouveau les dossiers de l'accès rapide. Les navigateurs concernés doivent être fermés ; sinon l'application vous le dit et attend.
 
 ## Fichiers ouverts
 
@@ -153,6 +153,16 @@ ré-encodée en JPEG) : le fichier d'origine peut être déplacé. La croix sur 
 
 Ajouter un décor fourni : déposer l'image dans `assets/skins/` et ajouter une ligne à
 `assets/skins/skins.json`.
+
+## Interface et langues
+
+L'interface est organisée pour laisser la fenêtre de l'explorateur occuper toute la hauteur de l'écran :
+
+- **en haut à droite**, un groupe d'icônes : décor (fenêtre de choix du fond d'écran), langue (drapeau), réglages (engrenage) et quitter ;
+- **à gauche**, un dock d'actions : Sauvegarder, Restaurer, Annuler (et la date affichée) ;
+- **à droite**, la frise du temps : la date sélectionnée grossit nettement pour se distinguer des autres sauvegardes ; les deux flèches sont collées l'une à l'autre.
+
+Langues : français, English, Deutsch, Español, Italiano, Português, Nederlands, Polski, Română et Magyar (hongrois). La langue de Windows est utilisée au premier lancement (anglais si elle n'est pas gérée), puis le choix est mémorisé. Les textes de l'écran principal sont traduits ; les fenêtres de réglages et d'assistance, les notifications et le menu de l'icône de la zone de notification restent pour l'instant en français. Les traductions sont dans `src/renderer/i18n.js` (la clé est le texte français ; un texte absent s'affiche en français).
 
 ## Plein écran et bouton Quitter
 
@@ -214,7 +224,7 @@ empêche une sauvegarde et une purge de tourner en même temps sur la clé. La s
 
 ## État du projet et suite
 
-Version 0.8.2. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
+Version 0.9.0. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
 restauration (fichiers et dossiers, avec gestion des conflits), assistant de configuration,
 planification, purge et conservation, décor Aurore.
 
