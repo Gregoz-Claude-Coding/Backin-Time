@@ -24,7 +24,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .pill[disabled]{opacity:.45;cursor:default}
 .round{position:absolute;right:46px;width:44px;height:44px;border-radius:50%;cursor:pointer;background:var(--glass);border:1px solid rgba(255,255,255,.25);display:flex;align-items:center;justify-content:center}
 .round:hover{background:rgba(40,60,100,.7)}
-#btn-older{top:84px}#btn-newer{top:716px}
+#btn-older,#btn-newer{right:300px}#btn-older{top:340px}#btn-newer{top:392px}
 
 #brand{position:absolute;left:24px;top:22px;display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600}
 #skins{position:absolute;left:24px;top:70px;width:104px;display:flex;flex-direction:column;gap:6px}
@@ -50,8 +50,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 
 #timeline-line{position:absolute;right:30px;top:244px;width:2px;height:448px;background:linear-gradient(rgba(255,255,255,.1),rgba(255,255,255,.5))}
 #timeline{position:absolute;right:0;top:0;width:220px;height:800px;pointer-events:none}
-#timeline button{pointer-events:auto;position:absolute;right:22px;height:24px;display:flex;align-items:center;gap:10px;padding:0 0 0 6px;background:none;border:0;cursor:pointer;color:rgba(255,255,255,.62);font-size:12px}
-#timeline button.on{color:#fff;font-weight:600}
+#timeline button{pointer-events:auto;position:absolute;right:22px;height:24px;display:flex;align-items:center;gap:10px;padding:0 0 0 6px;background:none;border:0;cursor:pointer;color:rgba(255,255,255,.92);font-size:12.5px;font-weight:700;text-shadow:0 1px 3px rgba(0,0,0,.9),0 0 8px rgba(0,0,0,.65)}
+#timeline button.on{color:#fff;font-weight:800}
 #timeline .d{width:12px;height:12px;border-radius:50%;background:rgba(255,255,255,.35);border:1px solid rgba(255,255,255,.7)}
 #timeline button.on .d{background:#8fc4ff;border:2px solid #fff;box-shadow:0 0 14px 4px rgba(143,196,255,.8)}
 #timeline button.mini .d{width:6px;height:6px;margin:0 3px}
@@ -107,7 +107,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 
 #bar{position:absolute;left:150px;width:780px;top:700px;display:flex;justify-content:center;align-items:center;gap:22px;z-index:300}
 #curdate{font-size:14px;min-width:290px;text-align:center;text-shadow:0 1px 8px rgba(0,0,0,.8)}
-#hint{position:absolute;left:150px;width:780px;top:758px;text-align:center;font-size:11.5px;color:rgba(255,255,255,.7);text-shadow:0 1px 6px rgba(0,0,0,.8)}
+#hint{position:absolute;left:150px;width:780px;top:758px;text-align:center;font-size:11.5px;font-weight:700;color:rgba(255,255,255,.9);text-shadow:0 1px 3px rgba(0,0,0,.9),0 0 8px rgba(0,0,0,.7)}
 #toast{position:absolute;left:150px;width:780px;top:656px;display:flex;justify-content:center;z-index:300;pointer-events:none}
 #toast div{font-size:13px;padding:7px 16px;border-radius:999px;background:rgba(16,124,16,.94);color:#fff;box-shadow:0 4px 16px rgba(0,0,0,.4)}
 #toast.err div{background:rgba(180,40,40,.95)}
@@ -142,3 +142,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .dlg .prog i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
 
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+.prog.indet{position:relative;overflow:hidden;margin-top:6px}
+.prog.indet i{position:absolute;left:-40%;width:40%;animation:indet 1.1s ease-in-out infinite}
+@keyframes indet{to{left:100%}}
+button:active:not([disabled]),.tile:active,.row:active{transform:translateY(1px) scale(.985)}

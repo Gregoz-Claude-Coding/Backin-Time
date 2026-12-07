@@ -34,7 +34,8 @@
   let skinDim = 0;
   window.api = {
     getState: async () => ({ config: JSON.parse(JSON.stringify(cfg)), configured: !location.hash.includes('setup'), online: !location.hash.includes('offline'), running: false, version: 'dev', platform: 'mock' }),
-    listDrives: async () => (location.hash.includes('nodrive') ? [] : location.hash.includes('locked') && !window.__unlocked ? [{ path: 'E:\\', letter: 'E:', label: 'DISQUE_CHIFFRE', removable: false, size: 0, free: 0, fs: '', locked: true, bitlocker: true }] : [{ path: 'E:\\', letter: 'E:', label: location.hash.includes('locked') ? 'DISQUE_CHIFFRE' : 'CLE_USB', removable: true, size: 128e9, free: 96e9, fs: 'exFAT', locked: false }]),
+    driveDiag: async () => 'mock',
+    listDrives: async () => (location.hash.includes('nodrive') ? [] : location.hash.includes('locked') && !window.__unlocked ? [{ path: 'E:\\', letter: 'E:', label: 'DISQUE_CHIFFRE', removable: false, external: true, size: 0, free: 0, fs: '', locked: true, bitlocker: true }] : [{ path: 'E:\\', letter: 'E:', label: location.hash.includes('locked') ? 'DISQUE_CHIFFRE' : 'CLE_USB', removable: true, external: true, size: 128e9, free: 96e9, fs: 'exFAT', locked: false }]),
     unlockDrive: async () => { setTimeout(() => { window.__unlockReady = true; }, 100); return { ok: true }; },
     pickFolder: async () => 'D:\\Sortie',
     saveConfig: async (p) => { if ('skinDim' in p) skinDim = p.skinDim; return Object.assign(cfg, p); },

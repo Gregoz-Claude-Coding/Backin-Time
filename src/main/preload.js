@@ -6,6 +6,7 @@ const call = (channel) => (arg) => ipcRenderer.invoke(channel, arg);
 contextBridge.exposeInMainWorld('api', {
   getState: call('state:get'),
   listDrives: call('drives:list'),
+  driveDiag: call('drives:diag'),
   unlockDrive: call('drive:unlock'),
   pickFolder: call('dialog:pickFolder'),
   saveConfig: call('config:save'),

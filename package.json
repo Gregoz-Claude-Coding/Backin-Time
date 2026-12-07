@@ -1,6 +1,6 @@
 {
   "name": "filestimer",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Sauvegarde et machine à remonter le temps pour vos fichiers personnels, sur clé USB.",
   "main": "src/main/main.js",
   "author": "FilesTimer",

@@ -5,7 +5,7 @@ const path = require('path');
 const os = require('os');
 const { Config } = require('./config');
 const { Scheduler } = require('./scheduler');
-const { listRemovableDrives } = require('./drives');
+const { listRemovableDrives, driveDiag } = require('./drives');
 const engine = require('../engine');
 const { Skins } = require('./skins');
 
@@ -248,6 +248,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('drives:list', () => listRemovableDrives());
+  ipcMain.handle('drives:diag', () => driveDiag());
 
   // Déverrouillage BitLocker : on ouvre l'invite de Windows. Le code PIN, le mot de passe ou la clé de
   // récupération sont saisis dans Windows uniquement : FilesTimer ne les voit ni ne les enregistre.
@@ -289,7 +290,7 @@ function registerIpc() {
 
   ipcMain.handle('config:save', (_e, patch) => {
     const allowed = {};
-    for (const k of ['destPath', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens', 'skinDim']) if (k in patch) allowed[k] = patch[k];
+    for (const k of ['destPath', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens', 'skinDim', 'sounds']) if (k in patch) allowed[k] = patch[k];
     if ('destPath' in allowed) {
       const m = /^([a-zA-Z]):/.exec(String(allowed.destPath || ''));
       if (process.platform === 'win32') {
