@@ -49,7 +49,7 @@ test/          tests du moteur
 ### Format sur la clé USB
 
 ```
-<clé>/FilesTimer/utilisateurs/<nom Windows>/
+<clé>/Backin-Time/utilisateurs/<nom Windows>/
   objects/ab/ab12…        contenu de chaque fichier, nommé par son SHA-256 (jamais stocké deux fois)
   snapshots/<date>.json.gz  manifeste complet d'un instantané (arborescence + empreintes)
   snapshots/<date>.meta.json  résumé léger
@@ -58,7 +58,7 @@ test/          tests du moteur
 Chaque instantané décrit l'arborescence complète à une date ; les fichiers sont dédupliqués par
 leur contenu. Ce format ne dépend ni des hard links ni des droits NTFS : il fonctionne sur FAT32,
 exFAT et NTFS. Un déplacement de fichier ne recopie rien. La clé n'est jamais modifiée en dehors
-de son dossier `FilesTimer` (nom conservé pour rester compatible avec les sauvegardes existantes).
+de son dossier `Backin-Time`.
 
 ### Garde-fous
 
@@ -88,7 +88,7 @@ mémorisé : une autre clé qui reprendrait la même lettre n'est pas utilisée 
 
 ## Plusieurs utilisateurs sur le même poste
 
-Chaque utilisateur Windows a son propre dossier sur le support (`FilesTimer/utilisateurs/<nom>`) : ses sauvegardes, sa purge et son verrou, sans rien partager avec les autres. Deux sessions ouvertes en même temps ne se gênent pas, et un utilisateur ne voit pas les sauvegardes d'un autre dans l'application.
+Chaque utilisateur Windows a son propre dossier sur le support (`Backin-Time/utilisateurs/<nom>`) : ses sauvegardes, sa purge et son verrou, sans rien partager avec les autres. Deux sessions ouvertes en même temps ne se gênent pas, et un utilisateur ne voit pas les sauvegardes d'un autre dans l'application.
 
 - Une sauvegarde faite avant cette séparation est rattachée au **premier utilisateur qui ouvre le support** après la mise à jour.
 - Sur un support **NTFS**, le dossier de l'utilisateur est protégé par des droits Windows : seuls cet utilisateur et le système y accèdent. Sur **exFAT/FAT32**, Windows ne gère pas de droits : la séparation est alors organisationnelle seulement.
@@ -162,7 +162,7 @@ L'interface est organisée pour laisser la fenêtre de l'explorateur occuper tou
 - **à gauche**, un dock d'actions : Sauvegarder, Restaurer, Annuler (et la date affichée) ;
 - **à droite**, la frise du temps : la date sélectionnée grossit nettement pour se distinguer des autres sauvegardes ; les deux flèches sont collées l'une à l'autre.
 
-Langues : français, English, Deutsch, Español, Italiano, Português, Nederlands, Polski, Română et Magyar (hongrois). La langue de Windows est utilisée au premier lancement (anglais si elle n'est pas gérée), puis le choix est mémorisé. Les textes de l'écran principal sont traduits ; les fenêtres de réglages et d'assistance, les notifications et le menu de l'icône de la zone de notification restent pour l'instant en français. Les traductions sont dans `src/renderer/i18n.js` (la clé est le texte français ; un texte absent s'affiche en français).
+Langues : français, English, Deutsch, Español, Italiano, Português, Nederlands, Polski, Română et Magyar (hongrois). La langue de Windows est utilisée au premier lancement (anglais si elle n'est pas gérée), puis le choix est mémorisé. L'écran principal, l'assistant de première utilisation, les réglages, les fenêtres de restauration, de nettoyage, de déverrouillage et de choix du décor sont traduits ; les notifications Windows et le menu de l'icône de la zone de notification restent pour l'instant en français. Les traductions sont dans `src/renderer/i18n.js` et `src/renderer/i18n-dialogs.js` (la clé est le texte français ; un texte absent s'affiche en français).
 
 ## Plein écran et bouton Quitter
 

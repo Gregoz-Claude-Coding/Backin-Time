@@ -173,6 +173,7 @@
     },
   };
 
+  const ORDER = ['en', 'de', 'es', 'it', 'pt', 'nl', 'pl', 'ro', 'hu'];
   let cur = 'fr';
   const fmt = (s, v) => (v ? s.replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m)) : s);
   window.I18N = {
@@ -182,6 +183,8 @@
     set(id) { cur = LANGS.some((l) => l.id === id) ? id : 'fr'; document.documentElement.lang = cur; },
     /** Choisit la langue du système si elle est gérée, sinon l'anglais. */
     detect(sys) { const c = String(sys || navigator.language || 'fr').slice(0, 2).toLowerCase(); return LANGS.some((l) => l.id === c) ? c : 'en'; },
+    /** Ajoute une traduction : add(fr, [en, de, es, it, pt, nl, pl, ro, hu]) */
+    add(fr, tr) { ORDER.forEach((id, i) => { if (tr[i] != null) (D[id] = D[id] || {})[fr] = tr[i]; }); },
     t(fr, vars) { const tr = cur !== 'fr' && D[cur] && D[cur][fr]; return fmt(tr || fr, vars); },
     /** Singulier / pluriel : tn(2, '{n} élément', '{n} éléments') */
     tn(n, one, many) { return this.t(n > 1 ? many : one, { n }); },

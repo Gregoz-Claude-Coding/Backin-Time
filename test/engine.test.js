@@ -297,8 +297,8 @@ test('clé arrachée pendant la sauvegarde : arrêt net, aucun instantané, repr
     );
     assert.ok(pulled);
     // Rebranchement : dossier recréé, avec un verrou orphelin à notre nom (laissé par le retrait brutal).
-    await fsp.mkdir(path.join(sb.usb, 'FilesTimer'), { recursive: true });
-    await fsp.writeFile(path.join(sb.usb, 'FilesTimer', 'lock'), JSON.stringify({ pid: process.pid, host: os.hostname(), kind: 'backup', time: Date.now() }));
+    await fsp.mkdir(path.join(sb.usb, 'Backin-Time'), { recursive: true });
+    await fsp.writeFile(path.join(sb.usb, 'Backin-Time', 'lock'), JSON.stringify({ pid: process.pid, host: os.hostname(), kind: 'backup', time: Date.now() }));
     const r = await bk(sb);
     assert.equal(r.changed, true);
     assert.equal(r.added, 120);
@@ -350,17 +350,17 @@ test('utilisateurs : dossier par utilisateur, ancienne sauvegarde rattachée au 
   try {
     await fsp.writeFile(path.join(sb.desk, 'a.txt'), 'secret');
     await bk(sb); // ancienne disposition à plat
-    assert.ok(fs.existsSync(path.join(sb.usb, 'FilesTimer', 'objects')));
+    assert.ok(fs.existsSync(path.join(sb.usb, 'Backin-Time', 'objects')));
     Store.user = 'alice';
     assert.equal(await new Store(sb.usb).probe(), 'ok'); // migration
-    assert.ok(!fs.existsSync(path.join(sb.usb, 'FilesTimer', 'objects')));
+    assert.ok(!fs.existsSync(path.join(sb.usb, 'Backin-Time', 'objects')));
     assert.equal((await new Store(sb.usb).listSnapshots()).length, 1);
     Store.user = 'bob';
     assert.equal(await new Store(sb.usb).probe(), 'ok');
     assert.equal((await new Store(sb.usb).listSnapshots()).length, 0); // bob ne voit rien d'alice
     const r = await bk(sb);
     assert.equal(r.added, 1);
-    assert.ok(fs.existsSync(path.join(sb.usb, 'FilesTimer', 'utilisateurs', 'bob', 'objects')));
+    assert.ok(fs.existsSync(path.join(sb.usb, 'Backin-Time', 'utilisateurs', 'bob', 'objects')));
     assert.equal((await new Store(sb.usb).listSnapshots()).length, 1);
   } finally {
     Store.user = null;
@@ -380,6 +380,23 @@ test('empreinte du dossier de sauvegarde : un autre disque ou un clone n\'est pa
     assert.equal(await new Store(sb.usb).probe(undefined, 'autre-empreinte'), 'other');
     assert.equal(await Store.ensureId(path.join(sb.usb, 'inexistant')), ''); // pas de dossier : pas d'empreinte
   } finally {
+    await sb.cleanup();
+  }
+});
+
+test('ancien dossier de sauvegarde : renommé automatiquement, sauvegardes conservées', async () => {
+  const sb = await sandbox();
+  try {
+    await fsp.writeFile(path.join(sb.desk, 'a.txt'), 'x');
+    await bk(sb);
+    const { LEGACY_DIR } = require('../src/engine/legacy');
+    await fsp.rename(path.join(sb.usb, 'Backin-Time'), path.join(sb.usb, LEGACY_DIR)); // support créé par une ancienne version
+    Store.user = 'alice';
+    assert.equal(await new Store(sb.usb).probe(), 'ok');
+    assert.ok(!fs.existsSync(path.join(sb.usb, LEGACY_DIR)));
+    assert.equal((await new Store(sb.usb).listSnapshots()).length, 1);
+  } finally {
+    Store.user = null;
     await sb.cleanup();
   }
 });
