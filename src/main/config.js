@@ -14,6 +14,7 @@ const DEFAULTS = {
   retention: { mode: 'smart', maxAgeDays: 0 },
   autoReclaim: true,
   destDev: '',
+  destLabel: '',
   wheelSens: 7,
   sounds: true,
 };
@@ -50,6 +51,7 @@ class Config {
     next.binAsked = !!next.binAsked;
     next.wheelSens = Math.max(1, Math.min(10, Math.round(Number(next.wheelSens) || 7)));
     next.destDev = String(next.destDev || '');
+    next.destLabel = String(next.destLabel || '').slice(0, 64);
     next.intervalMin = Math.max(5, Math.min(1440, Number(next.intervalMin) || 60));
     next.sources = (next.sources || []).map((s) => ({
       id: String(s.id).replace(/[^\w-]/g, ''),

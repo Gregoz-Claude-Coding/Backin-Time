@@ -6,7 +6,7 @@ const GIB = 1024 ** 3;
 const PURGE_EVERY_MS = 6 * 3600e3;
 const PROBE_MS = 5000; // détection du branchement / débranchement de la clé (un simple stat)
 const SETTLE_AFTER_PLUG_MS = 3000; // laisse Windows finir de monter le volume
-const RELOCATE_EVERY_MS = 20000;
+const RELOCATE_EVERY_MS = 5000; // balayage des lettres par numéro de série : quelques stat, sans PowerShell
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**

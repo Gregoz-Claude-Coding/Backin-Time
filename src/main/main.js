@@ -5,7 +5,7 @@ const path = require('path');
 const os = require('os');
 const { Config } = require('./config');
 const { Scheduler } = require('./scheduler');
-const { listRemovableDrives, driveDiag } = require('./drives');
+const { listRemovableDrives, quickDrives, driveDiag } = require('./drives');
 const engine = require('../engine');
 const { Skins } = require('./skins');
 const { EXTRAS_ID, EXTRAS_LABEL, stageExtras } = require('./extras');
@@ -260,6 +260,7 @@ function registerIpc() {
       locked: status === 'locked',
       configured: config.isConfigured(),
       online,
+      foreign: status === 'other',
       running: scheduler.running,
       version: app.getVersion(),
       user: engine.Store.user,
@@ -267,6 +268,7 @@ function registerIpc() {
     };
   });
 
+  ipcMain.handle('drives:quick', () => quickDrives());
   ipcMain.handle('drives:list', () => listRemovableDrives());
   ipcMain.handle('drives:diag', () => driveDiag());
 
@@ -310,7 +312,7 @@ function registerIpc() {
 
   ipcMain.handle('config:save', (_e, patch) => {
     const allowed = {};
-    for (const k of ['destPath', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens', 'skinDim', 'sounds']) if (k in patch) allowed[k] = patch[k];
+    for (const k of ['destPath', 'destLabel', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens', 'skinDim', 'sounds']) if (k in patch) allowed[k] = patch[k];
     if (Array.isArray(allowed.sources)) allowed.sources = allowed.sources.map((x) => (x && x.id === EXTRAS_ID ? { ...x, path: extrasDir() } : x && x.id === BIN_ID ? { ...x, path: binDir() } : x));
     if ('destPath' in allowed) {
       const m = /^([a-zA-Z]):/.exec(String(allowed.destPath || ''));
