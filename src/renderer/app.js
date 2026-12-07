@@ -648,15 +648,37 @@
     $('#btn-settings').onclick = () => openSetup(false);
 
     // Molette vers l'avant (deltaY < 0) = remonter dans le temps.
+    // Molette de souris : un cran = un pas. Pavé tactile : le défilement est continu et prolongé par
+    // l'inertie ; on accumule jusqu'à un seuil, puis on verrouille jusqu'à ce que le geste soit terminé
+    // (plus d'évènement pendant 250 ms) pour ne jamais enchaîner plusieurs pas involontaires.
     let acc = 0;
+    let lastEvt = 0;
+    let locked = false;
+    let streak = 0;
+    const TOUCHPAD_STEP = 160; // cumul nécessaire pour un pas au pavé tactile
     document.addEventListener('wheel', (e) => {
-      if (document.querySelector('.overlay') || e.target.closest('.files')?.scrollHeight > e.target.closest('.files')?.clientHeight + 4 && e.target.closest('.win.front')) return;
-      acc += e.deltaY;
+      const scrollable = e.target.closest && e.target.closest('.files');
+      if (document.querySelector('.overlay') || (scrollable && scrollable.scrollHeight > scrollable.clientHeight + 4 && e.target.closest('.win.front'))) return;
       const now = Date.now();
-      if (Math.abs(acc) < 4 || now - S.lastWheel < 420) { if (now - S.lastWheel >= 420) acc = 0; return; }
+      const gap = now - lastEvt;
+      lastEvt = now;
+      streak = gap < 40 ? streak + 1 : 0; // rafale d'évènements rapprochés = pavé tactile
+      if (gap > 250) { acc = 0; locked = false; } // nouveau geste
+      if (locked) return;
+      const dy = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
+      const mouse = streak < 2 && Math.abs(dy) >= 80 && Number.isInteger(dy); // crans entiers d'une molette
+      if (mouse) {
+        if (now - S.lastWheel < 300) return;
+        S.lastWheel = now;
+        setPos(S.pos + (dy < 0 ? 1 : -1));
+        return;
+      }
+      acc += dy;
+      if (Math.abs(acc) < TOUCHPAD_STEP) return;
       S.lastWheel = now;
       setPos(S.pos + (acc < 0 ? 1 : -1));
       acc = 0;
+      locked = true;
     }, { passive: true });
     document.addEventListener('keydown', (e) => {
       if (document.querySelector('.overlay') || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
