@@ -14,7 +14,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * le support (clé USB) redevient disponible.
  */
 class Scheduler {
-  constructor({ config, onProgress, onDone, onState, onPurged }) {
+  constructor({ config, onProgress, onDone, onState, onPurged, prepare }) {
+    this.prepare = prepare;
     this.config = config;
     this.onProgress = onProgress;
     this.onDone = onDone;
@@ -79,17 +80,27 @@ class Scheduler {
     }
   }
 
+  /** 'ok' | 'absent' | 'locked' | 'other' (voir Store.probe) */
+  async status() {
+    const c = this.config.get();
+    if (!c.destPath) return 'absent';
+    return new Store(c.destPath).probe(c.destDev);
+  }
+
   async tickInner() {
     const c = this.config.get();
     if (!this.config.isConfigured()) return;
-    let online = await this.online();
-    if (!online && !this.running && Date.now() - (this.lastRelocate || 0) >= RELOCATE_EVERY_MS) {
+    let st = await this.status();
+    if (st !== 'ok' && st !== 'locked' && !this.running && Date.now() - (this.lastRelocate || 0) >= RELOCATE_EVERY_MS) {
       this.lastRelocate = Date.now();
-      if (await this.relocate()) online = await this.online();
+      if (await this.relocate()) st = await this.status();
     }
+    const online = st === 'ok';
+    const locked = st === 'locked';
     const justPlugged = online && this.wasOnline === false;
-    if (this.wasOnline !== online) this.onState && this.onState({ online });
+    if (this.wasOnline !== online || this.wasLocked !== locked) this.onState && this.onState({ online, locked });
     this.wasOnline = online;
+    this.wasLocked = locked;
     if (!online || !c.autoBackup || this.running) return;
     if (justPlugged) {
       await sleep(SETTLE_AFTER_PLUG_MS);
@@ -102,12 +113,13 @@ class Scheduler {
   /** @param {{background?:boolean}} [o] en arrière-plan (automatique) : 2 copies en parallèle au lieu de 4, pour rester discret */
   async backupNow(o = {}) {
     if (this.running) return { busy: true };
-    if (!this.config.isConfigured()) throw new Error('FilesTimer n\'est pas encore configuré.');
+    if (!this.config.isConfigured()) throw new Error('Backin-Time n\'est pas encore configuré.');
     if (!(await this.online())) throw new Error('Le support de sauvegarde est introuvable. Branchez la clé USB.');
     this.running = true;
     this.lastAttempt = Date.now();
     this.onState && this.onState({ running: true });
     try {
+      if (this.prepare) { try { await this.prepare(); } catch { /* copie annexe facultative */ } }
       const c = this.config.get();
       const res = await runBackup({
         dest: c.destPath,

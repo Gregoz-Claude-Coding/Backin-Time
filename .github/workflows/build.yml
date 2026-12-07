@@ -24,7 +24,7 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
       - uses: actions/upload-artifact@v4
         with:
-          name: FilesTimer-Windows
+          name: Backin-Time-Windows
           path: dist/*.exe
       - name: Publier une release (étiquettes v*)
         if: startsWith(github.ref, 'refs/tags/v')

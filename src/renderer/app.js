@@ -418,6 +418,7 @@
     const snap = snapAt(S.pos);
     const items = [...S.sel.values()].map((e) => ({ root: S.root, rel: e.rel }));
     let target = { mode: 'original' };
+    if (S.root === 'extras') { mode = 'dir'; toast('Choisissez un dossier : vous y retrouverez vos favoris à réimporter.'); }
     if (mode === 'dir') {
       const dir = await api.pickFolder({ title: 'Restaurer vers…' });
       if (!dir) return;
@@ -448,6 +449,7 @@
         await refreshSnaps();
         return;
       }
+      sfx(r.errors.length ? 'error' : 'ok');
       if (r.errors.length) toast(`${done} restauré(s), ${r.errors.length} en erreur (fichier verrouillé ou accès refusé).`, true);
       else if (!done) toast('Rien à restaurer : les fichiers sont déjà identiques.');
       else toast(`${done} ${plural(done, 'élément restauré', 'éléments restaurés')} ${mode === 'dir' ? 'dans le dossier choisi' : 'à leur emplacement d’origine'}.`);
@@ -496,11 +498,14 @@
       return;
     }
     const last = S.snaps[0];
-    chip.replaceChildren(h('span', { class: 'dot' }), S.online ? (last ? `Dernière sauvegarde : ${tickLabel(last.time)}` : 'Aucune sauvegarde pour l’instant') : 'Support de sauvegarde absent');
+    chip.replaceChildren(h('span', { class: 'dot' }), S.online ? (last ? `Dernière sauvegarde : ${tickLabel(last.time)}` : 'Aucune sauvegarde pour l’instant') : S.locked ? 'Disque verrouillé (BitLocker)' : 'Support de sauvegarde absent');
     $('#btn-backup').disabled = !S.online || S.running;
     const banner = $('#banner');
     banner.hidden = S.online;
-    banner.textContent = `Aucun support externe détecté${S.cfg.destPath ? ' (lecteur ' + S.cfg.destPath.slice(0, 2) + ')' : ''} : la sauvegarde et la restauration sont impossibles. Branchez la clé USB ou le disque externe.`;
+    const L = S.cfg.destPath ? S.cfg.destPath.slice(0, 2) : '';
+    if (S.locked) {
+      banner.replaceChildren(`Le disque de sauvegarde ${L} est chiffré et verrouillé : la sauvegarde et la restauration sont impossibles tant qu’il n’est pas déverrouillé. `, h('button', { type: 'button', class: 'pill', style: 'margin-left:10px', onclick: () => openUnlock({ letter: L, path: S.cfg.destPath, label: 'Disque de sauvegarde' }, async () => { await refreshSnaps(); }) }, 'Déverrouiller…'));
+    } else banner.textContent = `Aucun support externe détecté${L ? ' (lecteur ' + L + ')' : ''} : la sauvegarde et la restauration sont impossibles. Branchez la clé USB ou le disque externe.`;
   }
 
   async function backupNow() {
@@ -508,7 +513,7 @@
     renderStatus({ phase: 'scan', done: 0, total: 0 });
     const r = await api.backupNow();
     S.running = false;
-    if (r && r.error) toast(r.error, true);
+    if (r && r.error) { toast(r.error, true); sfx('error'); } else if (r && !r.busy) sfx('ok');
     await refreshSnaps();
     return r;
   }
@@ -516,6 +521,7 @@
   async function refreshSnaps() {
     const r = await api.listSnapshots();
     S.online = r.online;
+    S.locked = !!r.locked;
     S.snaps = r.snapshots;
     if (S.pos >= total()) S.pos = total() - 1;
     ensureWindows();
@@ -540,7 +546,8 @@
       if ('online' in m) {
         const was = S.online;
         S.online = m.online;
-        if (was && !m.online) toast('Le support de sauvegarde a été débranché.', true);
+        S.locked = !!m.locked;
+        if (was && !m.online && !m.locked) toast('Le support de sauvegarde a été débranché.', true);
         else if (!was && m.online) toast('Support de sauvegarde détecté.');
         refreshSnaps();
       }
@@ -564,27 +571,38 @@
     cfg.retention = Object.assign({ mode: 'smart', maxAgeDays: 0 }, cfg.retention);
     if (cfg.autoReclaim === undefined) cfg.autoReclaim = true;
     cfg.wheelSens = Number(cfg.wheelSens) || 7;
-    let drives = await api.listDrives();
+    cfg.sounds = cfg.sounds !== false;
+    let drives = [];
+    let loadingDrives = true;
+    let showAll = false;
+    let diag = '';
     let space = null;
     const spaceText = (r) =>
       !r ? 'Calcul de l’espace utilisé…'
         : r.error ? r.error
-        : `FilesTimer utilise ${fmtSize(r.usedBytes)} pour ${r.kept + r.deleted.length} ${plural(r.kept + r.deleted.length, 'sauvegarde', 'sauvegardes')}` + (r.totalBytes ? ` · ${fmtSize(r.freeBytes)} libres sur ${fmtSize(r.totalBytes)}` : '');
+        : `Backin-Time utilise ${fmtSize(r.usedBytes)} pour ${r.kept + r.deleted.length} ${plural(r.kept + r.deleted.length, 'sauvegarde', 'sauvegardes')}` + (r.totalBytes ? ` · ${fmtSize(r.freeBytes)} libres sur ${fmtSize(r.totalBytes)}` : '');
     if (!first) api.purgePreview(cfg.retention).then((r) => { space = r; const el = $('#space-info'); if (el) el.textContent = spaceText(r); });
     const sizeTxt = (d) => (d.size ? ` · ${fmtSize(d.free)} libres sur ${fmtSize(d.size)}` : '');
     const draw = () => {
       const pick = (d) => { cfg.destPath = d.path; draw(); };
-      const driveRows = drives.map((d) =>
+      const shown = drives.filter((d) => showAll || d.external);
+      const hiddenCount = drives.length - drives.filter((d) => d.external).length;
+      const driveRows = shown.map((d) => d.locked ?
+        h('div', { class: 'row', role: 'button', tabindex: 0, onclick: () => openUnlock(d, async (u) => { drives = await api.listDrives(); cfg.destPath = u.path; draw(); }) },
+          h('b', {}, `🔒 Lecteur ${d.letter}`), h('span', { class: 'p' }, `${d.label} · chiffré (BitLocker), verrouillé`), h('small', {}, 'Cliquez pour le déverrouiller')) :
         h('div', { class: 'row' + (cfg.destPath === d.path ? ' on' : ''), role: 'radio', tabindex: 0, 'aria-checked': String(cfg.destPath === d.path), onclick: () => pick(d), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(d); } } },
-          h('b', {}, `Lecteur ${d.letter}`), h('span', { class: 'p' }, `${d.label}${d.fs ? ' · ' + d.fs : ''}`), h('small', {}, d.size ? `${fmtSize(d.free)} libres sur ${fmtSize(d.size)}` : '')));
+          h('b', {}, `Lecteur ${d.letter}`), h('span', { class: 'p' }, `${d.label}${d.fs ? ' · ' + d.fs : ''}${d.external ? '' : ' · disque interne ?'}`), h('small', {}, d.size ? `${fmtSize(d.free)} libres sur ${fmtSize(d.size)}` : '')));
       const missing = cfg.destPath && !drives.some((d) => d.path === cfg.destPath);
-      const noDrive = h('div', { class: 'warn', role: 'alert' }, h('b', {}, 'Aucune clé USB ni disque externe détecté. '), 'La sauvegarde est impossible sans support externe : branchez-en un, il apparaîtra ici automatiquement.');
+      const loading = h('div', { class: 'p', style: 'font-size:12.5px;color:#555;margin-bottom:6px' }, 'Recherche des lecteurs…', h('div', { class: 'prog indet' }, h('i')));
+      const noDrive = h('div', { class: 'warn', role: 'alert' }, h('b', {}, 'Aucune clé USB ni disque externe détecté. '), 'La sauvegarde est impossible sans support externe : branchez-en un, il apparaîtra ici automatiquement.',
+        h('div', { style: 'margin-top:6px;font-size:11.5px;color:#6b5200' }, 'Détail technique : ' + (diag || '…')));
+      const more = hiddenCount > 0 && !showAll ? h('button', { type: 'button', class: 'btn', style: 'margin-top:4px', onclick: () => { showAll = true; draw(); } }, `Mon disque n’apparaît pas ? Afficher les ${hiddenCount} autre(s) disque(s)`) : null;
       const srcRows = cfg.sources.map((s) =>
         h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: s.enabled !== false, onchange: (e) => { s.enabled = e.target.checked; } }), h('span', {}, `${s.label} `), h('span', { class: 'p', style: 'color:#777;font-size:11.5px' }, s.path)));
       const prog = h('div', { id: 'setup-prog', hidden: true }, h('div', { class: 'prog' }, h('i')), h('div', { id: 'setup-prog-t', style: 'font-size:12.5px;color:#555' }, ''));
-      const save = h('button', { type: 'button', class: 'btn primary', disabled: !drives.some((d) => d.path === cfg.destPath) || !cfg.sources.some((s) => s.enabled !== false), onclick: async () => {
+      const save = h('button', { type: 'button', class: 'btn primary', disabled: loadingDrives || !drives.some((d) => d.path === cfg.destPath && !d.locked) || !cfg.sources.some((s) => s.enabled !== false), onclick: async () => {
         save.disabled = true;
-        const saved = await api.saveConfig({ destPath: cfg.destPath, sources: cfg.sources, intervalMin: cfg.intervalMin, autoBackup: cfg.autoBackup, launchAtLogin: cfg.launchAtLogin, retention: cfg.retention, autoReclaim: cfg.autoReclaim, wheelSens: cfg.wheelSens });
+        const saved = await api.saveConfig({ destPath: cfg.destPath, sources: cfg.sources, intervalMin: cfg.intervalMin, autoBackup: cfg.autoBackup, launchAtLogin: cfg.launchAtLogin, retention: cfg.retention, autoReclaim: cfg.autoReclaim, wheelSens: cfg.wheelSens, sounds: cfg.sounds });
         if (saved && saved.error) { toast(saved.error, true); save.disabled = false; return; }
         S.cfg = (await api.getState()).config;
         if (!S.rootOk()) S.root = enabledSources()[0].id;
@@ -607,12 +625,13 @@
       $('#modal-host').replaceChildren(
         h('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Réglages de sauvegarde' },
           h('div', { class: 'dlg', id: 'setup-dlg' },
-            h('h2', {}, first ? 'Bienvenue dans FilesTimer' : 'Réglages'),
-            h('p', {}, 'FilesTimer copie vos dossiers personnels sur un support externe et conserve chaque version : vous pourrez revenir dans le temps et récupérer ce qui a été supprimé ou déplacé.'),
+            h('h2', {}, first ? 'Bienvenue dans Backin-Time' : 'Réglages'),
+            h('p', {}, 'Backin-Time copie vos dossiers personnels sur un support externe et conserve chaque version : vous pourrez revenir dans le temps et récupérer ce qui a été supprimé ou déplacé.'),
             h('h3', {}, '1. Sur quel lecteur sauvegarder ?'),
             h('p', { style: 'font-size:12.5px;color:#666;margin:0 0 6px' }, 'Choisissez la lettre du lecteur externe (clé USB ou disque externe). Le disque de l’ordinateur n’est pas proposé : une sauvegarde au même endroit que les fichiers ne protège de rien.'),
-            ...(drives.length ? driveRows : [noDrive]),
-            missing && drives.length ? h('div', { class: 'warn' }, `Le lecteur ${cfg.destPath.slice(0, 2)} n’est pas branché. Choisissez un des lecteurs ci-dessus.`) : null,
+            ...(loadingDrives ? [loading] : shown.length ? driveRows : [noDrive]),
+            more,
+            !loadingDrives && missing && shown.length ? h('div', { class: 'warn' }, `Le lecteur ${cfg.destPath.slice(0, 2)} n’est pas branché. Choisissez un des lecteurs ci-dessus.`) : null,
             h('h3', {}, '2. Quoi sauvegarder ?'),
             ...srcRows,
             h('button', { type: 'button', class: 'btn', onclick: async () => { const p = await api.pickFolder({ title: 'Ajouter un dossier à sauvegarder' }); if (p) { const base = p.split(/[\\/]/).filter(Boolean).pop() || 'Dossier'; cfg.sources.push({ id: 'custom' + Date.now().toString(36), label: base, path: p, enabled: true }); draw(); } } }, 'Ajouter un dossier…'),
@@ -620,8 +639,9 @@
             h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: cfg.autoBackup, onchange: (e) => { cfg.autoBackup = e.target.checked; } }), 'Sauvegarder automatiquement quand la clé USB est branchée'),
             h('label', { class: 'chk' }, 'Toutes les ', h('select', { 'aria-label': 'Fréquence', onchange: (e) => { cfg.intervalMin = Number(e.target.value); } },
               ...[[15, '15 minutes'], [30, '30 minutes'], [60, 'heure'], [240, '4 heures'], [1440, '24 heures']].map(([v, l]) => h('option', { value: v, selected: cfg.intervalMin === v }, l)))),
-            h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: cfg.launchAtLogin, onchange: (e) => { cfg.launchAtLogin = e.target.checked; } }), 'Démarrer FilesTimer avec Windows (en arrière-plan)'),
-            h('h3', {}, 'Défilement'),
+            h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: cfg.launchAtLogin, onchange: (e) => { cfg.launchAtLogin = e.target.checked; } }), 'Démarrer Backin-Time avec Windows (en arrière-plan)'),
+            h('h3', {}, 'Défilement et sons'),
+            h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: cfg.sounds, onchange: (e) => { cfg.sounds = e.target.checked; S.cfg.sounds = cfg.sounds; if (cfg.sounds) sfx('click'); } }), 'Sons des boutons et des confirmations'),
             h('label', { class: 'chk', style: 'display:flex;align-items:center;gap:10px' }, 'Sensibilité ', h('input', { type: 'range', min: 1, max: 10, step: 1, value: cfg.wheelSens, 'aria-label': 'Sensibilité du défilement', style: 'flex:1', oninput: (e) => { cfg.wheelSens = Number(e.target.value); S.cfg.wheelSens = cfg.wheelSens; $('#wheel-val').textContent = cfg.wheelSens; } }), h('b', { id: 'wheel-val' }, String(cfg.wheelSens))),
             h('div', { class: 'p', style: 'font-size:12px;color:#666;margin:0 0 6px' }, 'Faites défiler au pavé tactile ou à la molette dans la zone ci-dessous : chaque « pas » correspond à un saut dans le temps. Trop de pas pour un petit geste : baissez la sensibilité. Pas assez : augmentez-la.'),
             h('div', { id: 'wheel-test', tabindex: 0, style: 'border:1.5px dashed #9aa7bd;border-radius:10px;padding:12px;text-align:center;color:#445;cursor:ns-resize;user-select:none' },
@@ -645,10 +665,17 @@
         )
       );
     };
-    const sig = (l) => l.map((d) => d.path).join('|');
-    const autoPick = () => { if (!drives.some((d) => d.path === cfg.destPath) && drives.length === 1) cfg.destPath = drives[0].path; };
-    autoPick();
-    draw();
+    const sig = (l) => l.map((d) => d.path + (d.locked ? 'L' : '') + (d.external ? 'E' : '')).join('|');
+    const autoPick = () => { const ok = drives.filter((d) => !d.locked && d.external); if (!ok.some((d) => d.path === cfg.destPath) && ok.length === 1) cfg.destPath = ok[0].path; };
+    draw(); // la fenêtre s'affiche tout de suite ; la détection des lecteurs (PowerShell) arrive ensuite
+    api.listDrives().then(async (d) => {
+      drives = d;
+      loadingDrives = false;
+      diag = await api.driveDiag().catch(() => '');
+      autoPick();
+      if (!drives.some((x) => x.external) && drives.length) showAll = false;
+      if ($('#setup-dlg')) { const top = $('#setup-dlg').scrollTop; draw(); if ($('#setup-dlg')) $('#setup-dlg').scrollTop = top; }
+    });
     S.cfg.wheelSens = cfg.wheelSens;
     // Zone de test du défilement (elle survit aux redessins de la fenêtre : délégation sur le conteneur).
     let tested = 0;
@@ -662,6 +689,7 @@
       if (!dlg) return clearInterval(poll);
       const prog = $('#setup-prog');
       if (prog && !prog.hidden) return;
+      if (loadingDrives) return;
       const next = await api.listDrives();
       if (sig(next) === sig(drives)) return;
       const top = dlg.scrollTop;
@@ -684,7 +712,7 @@
     const btnClose = (label) => h('button', { type: 'button', class: 'btn', onclick: close }, label);
     if (r.error) return body.replaceChildren(h('h2', {}, 'Nettoyage impossible'), h('p', {}, r.error), foot(btnClose('Fermer')));
     if (!r.deleted.length) {
-      return body.replaceChildren(h('h2', {}, 'Rien à nettoyer'), h('p', {}, `Les ${r.kept} sauvegardes respectent la politique choisie. FilesTimer utilise ${fmtSize(r.usedBytes)}.`), foot(btnClose('Fermer')));
+      return body.replaceChildren(h('h2', {}, 'Rien à nettoyer'), h('p', {}, `Les ${r.kept} sauvegardes respectent la politique choisie. Backin-Time utilise ${fmtSize(r.usedBytes)}.`), foot(btnClose('Fermer')));
     }
     const times = r.deleted.map((d) => d.time);
     const go = h('button', { type: 'button', class: 'btn danger', onclick: async () => {
@@ -707,6 +735,76 @@
   }
   S.rootOk = () => enabledSources().some((s) => s.id === S.root);
 
+
+
+
+  // ---------- Sons (synthétisés, aucun fichier) ----------
+  let actx = null;
+  function sfx(kind) {
+    if (S.cfg && S.cfg.sounds === false) return;
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      if (actx.state === 'suspended') actx.resume();
+      const t = actx.currentTime;
+      const tone = (f0, f1, dur, vol, type = 'sine', at = 0) => {
+        const o = actx.createOscillator();
+        const g = actx.createGain();
+        o.type = type;
+        o.frequency.setValueAtTime(f0, t + at);
+        o.frequency.exponentialRampToValueAtTime(f1, t + at + dur);
+        g.gain.setValueAtTime(0.0001, t + at);
+        g.gain.exponentialRampToValueAtTime(vol, t + at + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + at + dur);
+        o.connect(g).connect(actx.destination);
+        o.start(t + at);
+        o.stop(t + at + dur + 0.02);
+      };
+      if (kind === 'click') tone(1500, 700, 0.045, 0.06, 'triangle');
+      else if (kind === 'ok') { tone(660, 660, 0.12, 0.07, 'sine'); tone(990, 990, 0.18, 0.07, 'sine', 0.1); }
+      else if (kind === 'error') tone(300, 200, 0.2, 0.08, 'square');
+    } catch {
+      /* audio indisponible : sans importance */
+    }
+  }
+  // Clic sur un bouton, une tuile ou une ligne cliquable : petit « tic », comme une application classique.
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest && e.target.closest('button, [role="button"], [role="radio"], .tile, .row, .pill, .btn, select');
+    if (el && !el.disabled) sfx('click');
+  }, true);
+
+  // ---------- Disque chiffré (BitLocker) ----------
+  /**
+   * Invite l'utilisateur à déverrouiller son disque dans Windows (code PIN, mot de passe ou clé de
+   * récupération), puis à cliquer sur OK. Backin-Time ne voit jamais ces codes.
+   */
+  function openUnlock(drive, onUnlocked) {
+    const close = () => ov.remove();
+    const msg = h('div', { class: 'warn', hidden: true, role: 'alert' });
+    const ok = h('button', { type: 'button', class: 'btn primary', onclick: async () => {
+      ok.disabled = true;
+      msg.hidden = true;
+      const list = await api.listDrives();
+      const d = list.find((x) => x.letter === drive.letter);
+      ok.disabled = false;
+      if (d && !d.locked) { close(); onUnlocked && onUnlocked(d); return; }
+      msg.hidden = false;
+      msg.textContent = d ? `Le lecteur ${drive.letter} est toujours verrouillé. Saisissez votre code dans la fenêtre Windows (cliquez sur « Ouvrir la fenêtre de déverrouillage » si elle n’est plus visible), puis cliquez sur OK.` : `Le lecteur ${drive.letter} n’est plus détecté. Vérifiez qu’il est branché.`;
+    } }, 'OK');
+    const ov = h('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Disque verrouillé' },
+      h('div', { class: 'dlg', style: 'width:560px' },
+        h('h2', {}, `🔒 Le lecteur ${drive.letter} est verrouillé`),
+        h('p', {}, 'Ce disque est protégé par BitLocker. Pour y accéder :'),
+        h('ol', { style: 'margin:0 0 10px 20px;line-height:1.55' },
+          h('li', {}, 'Cliquez sur « Ouvrir la fenêtre de déverrouillage ».'),
+          h('li', {}, 'Dans la fenêtre Windows, saisissez votre code PIN ou votre mot de passe. Si vous les avez perdus, choisissez « Plus d’options » puis « Entrer la clé de récupération ».'),
+          h('li', {}, 'Quand le disque est déverrouillé, revenez ici et cliquez sur OK.')),
+        h('p', { style: 'font-size:12px;color:#666' }, 'Le code est saisi uniquement dans Windows : Backin-Time ne le voit pas et ne l’enregistre pas.'),
+        h('button', { type: 'button', class: 'btn', onclick: async () => { const r = await api.unlockDrive(drive.letter); if (r && r.error) { msg.hidden = false; msg.textContent = r.error; } } }, 'Ouvrir la fenêtre de déverrouillage'),
+        msg,
+        h('div', { class: 'foot' }, h('button', { type: 'button', class: 'btn', onclick: close }, 'Annuler'), ok)));
+    $('#modal-host').append(ov);
+    api.unlockDrive(drive.letter); // ouvre directement l'invite Windows
+  }
 
   // ---------- Décors (fonds d'écran) ----------
   const builtinUrl = (file) => `url("../../assets/skins/${file}")`;
@@ -783,6 +881,7 @@
     const st = await api.getState();
     S.cfg = st.config;
     S.online = st.online;
+    S.locked = !!st.locked;
     S.running = st.running;
     await applySkin();
 

@@ -56,7 +56,7 @@ class Store {
     const metaFile = path.join(this.base, 'store.json');
     try {
       const m = JSON.parse(await fsp.readFile(metaFile, 'utf8'));
-      if (m.format > FORMAT) throw new Error('Sauvegarde créée par une version plus récente de FilesTimer.');
+      if (m.format > FORMAT) throw new Error('Sauvegarde créée par une version plus récente de Backin-Time.');
     } catch (e) {
       if (e.code !== 'ENOENT') {
         if (e instanceof SyntaxError) {
@@ -112,21 +112,27 @@ class Store {
         await fsp.rm(file, { force: true }).catch(() => {});
       }
     }
-    throw new Error('Une autre opération FilesTimer est en cours sur ce support.');
+    throw new Error('Une autre opération Backin-Time est en cours sur ce support.');
   }
 
   /**
-   * Le support est-il présent ? Si `expectDev` est fourni (numéro de série du volume),
-   * une autre clé qui aurait récupéré la même lettre n'est pas prise pour la bonne.
+   * État du support : 'ok' (accessible), 'absent' (lettre inexistante), 'locked' (lettre présente mais
+   * illisible : typiquement un volume BitLocker verrouillé) ou 'other' (une autre clé a repris la lettre :
+   * le numéro de série du volume `expectDev` ne correspond pas).
    */
-  async isOnline(expectDev) {
+  async probe(expectDev) {
     try {
       const st = await fsp.stat(this.dest, { bigint: true });
-      if (expectDev && String(st.dev) !== String(expectDev)) return false;
-      return true;
-    } catch {
-      return false;
+      if (expectDev && String(st.dev) !== String(expectDev)) return 'other';
+      return 'ok';
+    } catch (e) {
+      return e && (e.code === 'ENOENT' || e.code === 'ENOTDIR') ? 'absent' : 'locked';
     }
+  }
+
+  /** Le support est-il présent et lisible ? */
+  async isOnline(expectDev) {
+    return (await this.probe(expectDev)) === 'ok';
   }
 
   objectPath(hash) {

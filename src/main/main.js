@@ -5,9 +5,10 @@ const path = require('path');
 const os = require('os');
 const { Config } = require('./config');
 const { Scheduler } = require('./scheduler');
-const { listRemovableDrives } = require('./drives');
+const { listRemovableDrives, driveDiag } = require('./drives');
 const engine = require('../engine');
 const { Skins } = require('./skins');
+const { EXTRAS_ID, EXTRAS_LABEL, stageExtras } = require('./extras');
 
 const ICONS = path.join(__dirname, '..', '..', 'assets', 'icons');
 const ICON = path.join(ICONS, 'app.png');
@@ -42,6 +43,13 @@ function send(msg) {
   if (win && !win.isDestroyed()) win.webContents.send('app:event', msg);
 }
 
+const extrasDir = () => path.join(app.getPath('userData'), 'staging');
+/** Ajoute (une fois) la source « Favoris et accès rapide » aux configurations existantes. */
+function ensureExtras(c) {
+  if (!c.sources.some((s) => s.id === EXTRAS_ID)) c.sources.push({ id: EXTRAS_ID, label: EXTRAS_LABEL, path: extrasDir(), enabled: true });
+  return c;
+}
+
 function defaultSources() {
   const mk = (id, label, name) => {
     try {
@@ -57,6 +65,7 @@ function defaultSources() {
     mk('pictures', 'Images', 'pictures'),
     mk('videos', 'Vidéos', 'videos'),
     mk('music', 'Musique', 'music'),
+    { id: EXTRAS_ID, label: EXTRAS_LABEL, path: extrasDir(), enabled: true },
   ].filter(Boolean);
 }
 
@@ -69,7 +78,7 @@ function createWindow() {
     frame: false,
     fullscreen: true, // application immersive : plein écran
     backgroundColor: '#000000',
-    title: 'FilesTimer',
+    title: 'Backin-Time',
     icon: fs.existsSync(ICON) ? ICON : undefined,
     show: false,
     webPreferences: {
@@ -98,7 +107,7 @@ function createWindow() {
     win = null;
     if (!quitting && tray && config.isConfigured() && !notifiedTray) {
       notifiedTray = true;
-      tray.displayBalloon && tray.displayBalloon({ title: 'FilesTimer', content: 'FilesTimer continue à sauvegarder en arrière-plan. Clic droit sur l\'icône pour quitter.', iconType: 'info' });
+      tray.displayBalloon && tray.displayBalloon({ title: 'Backin-Time', content: 'Backin-Time continue à sauvegarder en arrière-plan. Clic droit sur l\'icône pour quitter.', iconType: 'info' });
     }
   });
 }
@@ -124,14 +133,14 @@ function createTray() {
   updateTray();
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: 'Ouvrir FilesTimer', click: showWindow },
+      { label: 'Ouvrir Backin-Time', click: showWindow },
       {
         label: 'Sauvegarder maintenant',
         click: () => manualBackup().catch((e) => send({ type: 'error', message: e.message })),
       },
       { type: 'separator' },
       {
-        label: 'Quitter FilesTimer (arrête les sauvegardes)',
+        label: 'Quitter Backin-Time (arrête les sauvegardes)',
         click: () => {
           quitting = true;
           app.quit();
@@ -169,9 +178,13 @@ function setRunning(on) {
   }
 }
 
-function toast(title, body) {
+function toast(title, body, onClick) {
   try {
-    if (Notification.isSupported()) new Notification({ title, body, icon: ICON, silent: true }).show();
+    if (Notification.isSupported()) {
+      const n = new Notification({ title, body, icon: ICON, silent: true });
+      if (onClick) n.on('click', onClick);
+      n.show();
+    }
   } catch {
     /* notifications indisponibles : sans importance */
   }
@@ -179,7 +192,7 @@ function toast(title, body) {
 
 /** Sauvegarde demandée par l'utilisateur : notification de début et de fin, même s'il n'y a rien de neuf. */
 async function manualBackup() {
-  toast('FilesTimer', 'Sauvegarde en cours…');
+  toast('Backin-Time', 'Sauvegarde en cours…');
   try {
     const r = await scheduler.backupNow();
     if (r && r.busy) return r;
@@ -197,7 +210,7 @@ async function manualBackup() {
 function updateTray() {
   if (!tray || !trayIcons) return;
   if (trayState.running) {
-    tray.setToolTip('FilesTimer — sauvegarde en cours…');
+    tray.setToolTip('Backin-Time — sauvegarde en cours…');
     if (!spinTimer) {
       spinTimer = setInterval(() => {
         spinFrame = (spinFrame + 1) % trayIcons.sync.length;
@@ -213,10 +226,10 @@ function updateTray() {
   }
   if (trayState.online) {
     tray.setImage(trayIcons.idle);
-    tray.setToolTip('FilesTimer — protégé · double-clic : sauvegarder maintenant');
+    tray.setToolTip('Backin-Time — protégé · double-clic : sauvegarder maintenant');
   } else {
     tray.setImage(trayIcons.off);
-    tray.setToolTip('FilesTimer — aucun support externe : sauvegarde impossible');
+    tray.setToolTip('Backin-Time — aucun support externe : sauvegarde impossible');
   }
 }
 
@@ -230,9 +243,12 @@ function registerIpc() {
   ipcMain.handle('state:get', async () => {
     const c = config.get();
     if (!c.sources.length) c.sources = defaultSources();
-    const online = c.destPath ? await getStore().isOnline(config.get().destDev) : false;
+    else if (!c.extrasAsked) Object.assign(c, config.set({ sources: ensureExtras(c).sources, extrasAsked: true }));
+    const status = c.destPath ? await getStore().probe(c.destDev) : 'absent';
+    const online = status === 'ok';
     return {
       config: c,
+      locked: status === 'locked',
       configured: config.isConfigured(),
       online,
       running: scheduler.running,
@@ -242,6 +258,37 @@ function registerIpc() {
   });
 
   ipcMain.handle('drives:list', () => listRemovableDrives());
+  ipcMain.handle('drives:diag', () => driveDiag());
+
+  // Déverrouillage BitLocker : on ouvre l'invite de Windows. Le code PIN, le mot de passe ou la clé de
+  // récupération sont saisis dans Windows uniquement : Backin-Time ne les voit ni ne les enregistre.
+  ipcMain.handle('drive:unlock', (_e, letter) => {
+    const m = /^([a-zA-Z]):?\\?$/.exec(String(letter || ''));
+    if (!m || process.platform !== 'win32') return { error: 'Lecteur invalide' };
+    const L = m[1].toUpperCase() + ':';
+    const exe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'bdeunlock.exe');
+    return new Promise((resolve) => {
+      let done = false;
+      const fallback = () => {
+        if (done) return;
+        done = true;
+        // Ouvrir le lecteur dans l'Explorateur déclenche aussi l'invite de déverrouillage.
+        shell.openPath(L + '\\').then(() => resolve({ ok: true }));
+      };
+      try {
+        const cp = require('child_process').spawn(exe, [L], { detached: true, stdio: 'ignore' });
+        cp.on('error', fallback);
+        cp.on('spawn', () => {
+          if (done) return;
+          done = true;
+          cp.unref();
+          resolve({ ok: true });
+        });
+      } catch {
+        fallback();
+      }
+    });
+  });
 
   ipcMain.handle('dialog:pickFolder', async (_e, opts = {}) => {
     const r = await dialog.showOpenDialog(win, {
@@ -253,7 +300,8 @@ function registerIpc() {
 
   ipcMain.handle('config:save', (_e, patch) => {
     const allowed = {};
-    for (const k of ['destPath', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens', 'skinDim']) if (k in patch) allowed[k] = patch[k];
+    for (const k of ['destPath', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens', 'skinDim', 'sounds']) if (k in patch) allowed[k] = patch[k];
+    if (Array.isArray(allowed.sources)) allowed.sources = allowed.sources.map((x) => (x && x.id === EXTRAS_ID ? { ...x, path: extrasDir() } : x));
     if ('destPath' in allowed) {
       const m = /^([a-zA-Z]):/.exec(String(allowed.destPath || ''));
       if (process.platform === 'win32') {
@@ -261,7 +309,7 @@ function registerIpc() {
         if ((process.env.SystemDrive || 'C:').toUpperCase() === m[1].toUpperCase() + ':') return { error: 'Le disque système ne peut pas servir de support de sauvegarde : branchez une clé USB ou un disque externe.' };
       }
       allowed.destPath = m ? m[1].toUpperCase() + ':\\' : String(allowed.destPath || '');
-      try { allowed.destDev = String(fs.statSync(allowed.destPath, { bigint: true }).dev); } catch { return { error: 'Ce lecteur est introuvable. Branchez la clé USB puis réessayez.' }; }
+      try { allowed.destDev = String(fs.statSync(allowed.destPath, { bigint: true }).dev); } catch (e) { return { error: e && e.code === 'ENOENT' ? 'Ce lecteur est introuvable. Branchez la clé USB puis réessayez.' : 'Ce lecteur est verrouillé ou illisible (BitLocker ?). Déverrouillez-le dans Windows puis réessayez.' }; }
     }
     const c = config.set(allowed);
     store = null;
@@ -278,7 +326,9 @@ function registerIpc() {
   });
 
   ipcMain.handle('snaps:list', async () => {
-    if (!config.isConfigured() || !(await getStore().isOnline(config.get().destDev))) return { online: false, snapshots: [] };
+    if (!config.isConfigured()) return { online: false, snapshots: [] };
+    const status = await getStore().probe(config.get().destDev);
+    if (status !== 'ok') return { online: false, locked: status === 'locked', snapshots: [] };
     return { online: true, snapshots: await getStore().listSnapshots() };
   });
 
@@ -401,6 +451,8 @@ function registerIpc() {
   ipcMain.handle('win:close', () => win && win.close());
 }
 
+// Le dossier de données garde son ancien nom (« FilesTimer ») : la configuration existante est conservée malgré le changement de nom.
+app.setPath('userData', path.join(app.getPath('appData'), 'FilesTimer'));
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 else {
@@ -411,17 +463,21 @@ else {
     skins = new Skins(app.getPath('userData'), config);
     scheduler = new Scheduler({
       config,
+      prepare: async () => { const x = config.get().sources.find((q) => q.id === EXTRAS_ID); if (x && x.enabled !== false) await stageExtras(x.path); },
       onProgress: (p) => send({ type: 'progress', ...p }),
       onDone: (r) => send({ type: 'backup-done', ...r }),
       onState: (s) => {
         if ('online' in s) trayState.online = !!s.online;
+        // Disque de sauvegarde chiffré et verrouillé : une action de l'utilisateur est indispensable.
+        if (s.locked === true && !trayState.locked) toast('Backin-Time', 'Le disque de sauvegarde est verrouillé (BitLocker). Cliquez ici pour le déverrouiller.', showWindow);
+        if ('locked' in s) trayState.locked = !!s.locked;
         if ('running' in s) setRunning(!!s.running);
         updateTray();
         send({ type: 'state', ...s });
       },
       onPurged: (r) => send({ type: 'purged', ...r }),
     });
-    if (process.platform === 'win32') app.setAppUserModelId('app.filestimer.desktop');
+    if (process.platform === 'win32') app.setAppUserModelId('app.backintime.desktop');
     // Service de fond discret : priorité CPU/disque réduite pour ne jamais gêner l'utilisateur.
     try { os.setPriority(process.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
     registerIpc();
