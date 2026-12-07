@@ -12,6 +12,7 @@ const DEFAULTS = {
   retention: { mode: 'smart', maxAgeDays: 0 },
   autoReclaim: true,
   destDev: '',
+  wheelSens: 7,
 };
 
 class Config {
@@ -35,6 +36,7 @@ class Config {
     // Le support est désigné par sa lettre de lecteur (ex. « E:\\ »).
     const m = /^([a-zA-Z]):/.exec(String(next.destPath || ''));
     if (m) next.destPath = m[1].toUpperCase() + ':\\';
+    next.wheelSens = Math.max(1, Math.min(10, Math.round(Number(next.wheelSens) || 7)));
     next.destDev = String(next.destDev || '');
     next.intervalMin = Math.max(5, Math.min(1440, Number(next.intervalMin) || 60));
     next.sources = (next.sources || []).map((s) => ({

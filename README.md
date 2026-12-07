@@ -140,7 +140,7 @@ empêche une sauvegarde et une purge de tourner en même temps sur la clé. La s
 
 ## État du projet et suite
 
-Version 0.2. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
+Version 0.2.1. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
 restauration (fichiers et dossiers, avec gestion des conflits), assistant de configuration,
 planification, purge et conservation, décor Aurore.
 

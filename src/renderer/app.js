@@ -50,6 +50,40 @@
   }
   const plural = (n, a, b) => (n > 1 ? b : a);
 
+  // ---------- Défilement : molette et pavé tactile ----------
+  // Cumul nécessaire pour un pas au pavé tactile, selon la sensibilité (1 = très peu sensible … 10 = très sensible).
+  const WHEEL_TH = [300, 220, 160, 120, 90, 70, 55, 40, 30, 20];
+  const wheelThreshold = () => WHEEL_TH[Math.max(1, Math.min(10, Number(S.cfg && S.cfg.wheelSens) || 7)) - 1];
+  function createStepper(onStep, onProgress) {
+    let acc = 0, lastEvt = 0, locked = false, streak = 0, lastMouse = 0;
+    return (e) => {
+      const now = Date.now();
+      const gap = now - lastEvt;
+      lastEvt = now;
+      streak = gap < 40 ? streak + 1 : 0; // rafale d'évènements rapprochés = pavé tactile
+      if (gap > 200) { acc = 0; locked = false; } // nouveau geste
+      if (locked) return;
+      const dy = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
+      if (streak < 2 && Math.abs(dy) >= 80 && Number.isInteger(dy)) { // cran de molette
+        if (now - lastMouse < 300) return;
+        lastMouse = now;
+        onStep(dy < 0 ? 1 : -1);
+        return;
+      }
+      if (acc && Math.sign(dy) !== Math.sign(acc)) acc = 0; // changement de sens
+      acc += dy;
+      const th = wheelThreshold();
+      if (onProgress) onProgress(Math.min(1, Math.abs(acc) / th));
+      if (Math.abs(acc) < th) return;
+      onStep(acc < 0 ? 1 : -1);
+      acc = 0;
+      locked = true;
+      if (onProgress) onProgress(0);
+    };
+  }
+  const mainStepper = createStepper((dir) => { S.lastWheel = Date.now(); setPos(S.pos + dir); });
+
+
   const EXT = {
     doc: ['#2b579a', 'DOC'], docx: ['#2b579a', 'DOC'], odt: ['#2b579a', 'DOC'], rtf: ['#2b579a', 'DOC'],
     xls: ['#217346', 'XLS'], xlsx: ['#217346', 'XLS'], csv: ['#217346', 'CSV'], ods: ['#217346', 'XLS'],
@@ -500,6 +534,7 @@
     const cfg = JSON.parse(JSON.stringify(st.config));
     cfg.retention = Object.assign({ mode: 'smart', maxAgeDays: 0 }, cfg.retention);
     if (cfg.autoReclaim === undefined) cfg.autoReclaim = true;
+    cfg.wheelSens = Number(cfg.wheelSens) || 7;
     let drives = await api.listDrives();
     let space = null;
     const spaceText = (r) =>
@@ -520,7 +555,7 @@
       const prog = h('div', { id: 'setup-prog', hidden: true }, h('div', { class: 'prog' }, h('i')), h('div', { id: 'setup-prog-t', style: 'font-size:12.5px;color:#555' }, ''));
       const save = h('button', { type: 'button', class: 'btn primary', disabled: !drives.some((d) => d.path === cfg.destPath) || !cfg.sources.some((s) => s.enabled !== false), onclick: async () => {
         save.disabled = true;
-        const saved = await api.saveConfig({ destPath: cfg.destPath, sources: cfg.sources, intervalMin: cfg.intervalMin, autoBackup: cfg.autoBackup, launchAtLogin: cfg.launchAtLogin, retention: cfg.retention, autoReclaim: cfg.autoReclaim });
+        const saved = await api.saveConfig({ destPath: cfg.destPath, sources: cfg.sources, intervalMin: cfg.intervalMin, autoBackup: cfg.autoBackup, launchAtLogin: cfg.launchAtLogin, retention: cfg.retention, autoReclaim: cfg.autoReclaim, wheelSens: cfg.wheelSens });
         if (saved && saved.error) { toast(saved.error, true); save.disabled = false; return; }
         S.cfg = (await api.getState()).config;
         if (!S.rootOk()) S.root = enabledSources()[0].id;
@@ -557,6 +592,13 @@
             h('label', { class: 'chk' }, 'Toutes les ', h('select', { 'aria-label': 'Fréquence', onchange: (e) => { cfg.intervalMin = Number(e.target.value); } },
               ...[[15, '15 minutes'], [30, '30 minutes'], [60, 'heure'], [240, '4 heures'], [1440, '24 heures']].map(([v, l]) => h('option', { value: v, selected: cfg.intervalMin === v }, l)))),
             h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: cfg.launchAtLogin, onchange: (e) => { cfg.launchAtLogin = e.target.checked; } }), 'Démarrer FilesTimer avec Windows (en arrière-plan)'),
+            h('h3', {}, 'Défilement'),
+            h('label', { class: 'chk', style: 'display:flex;align-items:center;gap:10px' }, 'Sensibilité ', h('input', { type: 'range', min: 1, max: 10, step: 1, value: cfg.wheelSens, 'aria-label': 'Sensibilité du défilement', style: 'flex:1', oninput: (e) => { cfg.wheelSens = Number(e.target.value); S.cfg.wheelSens = cfg.wheelSens; $('#wheel-val').textContent = cfg.wheelSens; } }), h('b', { id: 'wheel-val' }, String(cfg.wheelSens))),
+            h('div', { class: 'p', style: 'font-size:12px;color:#666;margin:0 0 6px' }, 'Faites défiler au pavé tactile ou à la molette dans la zone ci-dessous : chaque « pas » correspond à un saut dans le temps. Trop de pas pour un petit geste : baissez la sensibilité. Pas assez : augmentez-la.'),
+            h('div', { id: 'wheel-test', tabindex: 0, style: 'border:1.5px dashed #9aa7bd;border-radius:10px;padding:12px;text-align:center;color:#445;cursor:ns-resize;user-select:none' },
+              h('div', {}, 'Zone de test — défilez ici'),
+              h('div', { style: 'height:8px;background:#e3e8f1;border-radius:4px;margin:8px 0;overflow:hidden' }, h('i', { id: 'wheel-bar', style: 'display:block;height:100%;width:0;background:#268cff' })),
+              h('div', { id: 'wheel-count' }, 'Pas détectés : 0')),
             h('h3', {}, '4. Conservation et espace'),
             h('label', { class: 'chk' }, 'Conserver ', h('select', { 'aria-label': 'Politique de conservation', onchange: (e) => { cfg.retention.mode = e.target.value; } },
               h('option', { value: 'smart', selected: cfg.retention.mode === 'smart' }, 'intelligemment (recommandé)'),
@@ -578,6 +620,13 @@
     const autoPick = () => { if (!drives.some((d) => d.path === cfg.destPath) && drives.length === 1) cfg.destPath = drives[0].path; };
     autoPick();
     draw();
+    S.cfg.wheelSens = cfg.wheelSens;
+    // Zone de test du défilement (elle survit aux redessins de la fenêtre : délégation sur le conteneur).
+    let tested = 0;
+    S.testStepper = createStepper(
+      () => { tested++; const c = $('#wheel-count'); if (c) c.textContent = `Pas détectés : ${tested}`; },
+      (v) => { const b = $('#wheel-bar'); if (b) b.style.width = Math.round(v * 100) + '%'; }
+    );
     // Détecte le branchement / débranchement d'une clé pendant que la fenêtre est ouverte.
     const poll = setInterval(async () => {
       const dlg = $('#setup-dlg');
@@ -649,37 +698,16 @@
 
     // Molette vers l'avant (deltaY < 0) = remonter dans le temps.
     // Molette de souris : un cran = un pas. Pavé tactile : le défilement est continu et prolongé par
-    // l'inertie ; on accumule jusqu'à un seuil, puis on verrouille jusqu'à ce que le geste soit terminé
-    // (plus d'évènement pendant 250 ms) pour ne jamais enchaîner plusieurs pas involontaires.
-    let acc = 0;
-    let lastEvt = 0;
-    let locked = false;
-    let streak = 0;
-    const TOUCHPAD_STEP = 160; // cumul nécessaire pour un pas au pavé tactile
+    // l'inertie ; on accumule jusqu'à un seuil (réglable), puis on verrouille jusqu'à la fin du geste.
     document.addEventListener('wheel', (e) => {
       const scrollable = e.target.closest && e.target.closest('.files');
       if (document.querySelector('.overlay') || (scrollable && scrollable.scrollHeight > scrollable.clientHeight + 4 && e.target.closest('.win.front'))) return;
-      const now = Date.now();
-      const gap = now - lastEvt;
-      lastEvt = now;
-      streak = gap < 40 ? streak + 1 : 0; // rafale d'évènements rapprochés = pavé tactile
-      if (gap > 250) { acc = 0; locked = false; } // nouveau geste
-      if (locked) return;
-      const dy = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
-      const mouse = streak < 2 && Math.abs(dy) >= 80 && Number.isInteger(dy); // crans entiers d'une molette
-      if (mouse) {
-        if (now - S.lastWheel < 300) return;
-        S.lastWheel = now;
-        setPos(S.pos + (dy < 0 ? 1 : -1));
-        return;
-      }
-      acc += dy;
-      if (Math.abs(acc) < TOUCHPAD_STEP) return;
-      S.lastWheel = now;
-      setPos(S.pos + (acc < 0 ? 1 : -1));
-      acc = 0;
-      locked = true;
+      mainStepper(e);
     }, { passive: true });
+    // Zone de test des réglages : mêmes règles que le défilement réel.
+    $('#modal-host').addEventListener('wheel', (e) => {
+      if (e.target.closest && e.target.closest('#wheel-test') && S.testStepper) { e.preventDefault(); S.testStepper(e); }
+    }, { passive: false });
     document.addEventListener('keydown', (e) => {
       if (document.querySelector('.overlay') || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
       if (e.key === 'ArrowUp') { e.preventDefault(); setPos(S.pos + 1); }

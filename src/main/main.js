@@ -251,7 +251,7 @@ function registerIpc() {
 
   ipcMain.handle('config:save', (_e, patch) => {
     const allowed = {};
-    for (const k of ['destPath', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim']) if (k in patch) allowed[k] = patch[k];
+    for (const k of ['destPath', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens']) if (k in patch) allowed[k] = patch[k];
     if ('destPath' in allowed) {
       const m = /^([a-zA-Z]):/.exec(String(allowed.destPath || ''));
       if (process.platform === 'win32') {
