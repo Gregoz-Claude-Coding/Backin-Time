@@ -69,6 +69,15 @@ de son dossier `FilesTimer`.
 - Aucun chemin ne peut sortir de sa racine à la restauration (`..` refusé).
 - Les fichiers restaurés sont écrits sous un nom temporaire puis renommés.
 
+## Fonctionnement en arrière-plan
+
+La croix ferme la fenêtre mais pas l'application : elle reste dans la zone de notification
+(clic sur l'icône pour rouvrir, clic droit pour « Sauvegarder maintenant » ou « Quitter »).
+La fenêtre étant réellement détruite, l'interface ne consomme plus ni mémoire ni CPU ; seul le
+planificateur reste actif (un contrôle léger toutes les 60 s) et le processus tourne en priorité
+« inférieure à la normale ». Avec « Lancer au démarrage de Windows », elle démarre directement
+réduite dans la zone de notification.
+
 ## Purge et conservation
 
 Les sauvegardes s'accumulent ; FilesTimer en supprime certaines pour libérer de la place

@@ -2,6 +2,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage } = require('electron');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const { Config } = require('./config');
 const { Scheduler } = require('./scheduler');
 const { listRemovableDrives } = require('./drives');
@@ -10,6 +11,7 @@ const engine = require('../engine');
 const ICON = path.join(__dirname, '..', '..', 'build', 'icon.png');
 let win = null;
 let tray = null;
+let notifiedTray = false;
 let quitting = false;
 let config;
 let scheduler;
@@ -71,13 +73,15 @@ function createWindow() {
   // Aucune navigation externe depuis l'interface.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
-  win.on('close', (e) => {
-    if (!quitting && config.isConfigured() && config.get().autoBackup) {
-      e.preventDefault();
-      win.hide(); // continue à sauvegarder en arrière-plan (zone de notification)
+  // La croix ferme réellement la fenêtre (le moteur de rendu est détruit : ~0 Mo et 0 % CPU),
+  // mais l'application reste en tâche de fond avec son icône dans la zone de notification.
+  win.on('closed', () => {
+    win = null;
+    if (!quitting && tray && config.isConfigured() && !notifiedTray) {
+      notifiedTray = true;
+      tray.displayBalloon && tray.displayBalloon({ title: 'FilesTimer', content: 'FilesTimer continue à sauvegarder en arrière-plan. Clic droit sur l\'icône pour quitter.', iconType: 'info' });
     }
   });
-  win.on('closed', () => (win = null));
 }
 
 function showWindow() {
@@ -261,6 +265,8 @@ else {
       onState: (s) => send({ type: 'state', ...s }),
       onPurged: (r) => send({ type: 'purged', ...r }),
     });
+    // Service de fond discret : priorité CPU/disque réduite pour ne jamais gêner l'utilisateur.
+    try { os.setPriority(process.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
     registerIpc();
     createTray();
     if (!process.argv.includes('--hidden') || !config.isConfigured()) createWindow();
@@ -268,6 +274,6 @@ else {
   });
   // L'application reste vivante dans la zone de notification.
   app.on('window-all-closed', () => {
-    if (quitting || !config || !config.isConfigured()) app.quit();
+    if (quitting || !config || !config.isConfigured() || !tray) app.quit();
   });
 }

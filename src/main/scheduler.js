@@ -24,7 +24,7 @@ class Scheduler {
 
   start() {
     this.stop();
-    this.timer = setInterval(() => this.tick().catch(() => {}), 30_000);
+    this.timer = setInterval(() => this.tick().catch(() => {}), 60_000);
     setTimeout(() => this.tick().catch(() => {}), 3_000);
   }
 
