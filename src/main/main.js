@@ -5,6 +5,8 @@ const path = require('path');
 const os = require('os');
 const { Config } = require('./config');
 const { Scheduler } = require('./scheduler');
+const strings = require('./strings');
+const { mt } = strings;
 const { listRemovableDrives, quickDrives, driveDiag } = require('./drives');
 const engine = require('../engine');
 const { Skins } = require('./skins');
@@ -117,7 +119,7 @@ function createWindow() {
     win = null;
     if (!quitting && tray && config.isConfigured() && !notifiedTray) {
       notifiedTray = true;
-      tray.displayBalloon && tray.displayBalloon({ title: 'Backin-Time', content: 'Backin-Time continue à sauvegarder en arrière-plan. Clic droit sur l\'icône pour quitter.', iconType: 'info' });
+      tray.displayBalloon && tray.displayBalloon({ title: 'Backin-Time', content: mt('Backin-Time continue à sauvegarder en arrière-plan. Clic droit sur l’icône pour quitter.'), iconType: 'info' });
     }
   });
 }
@@ -141,16 +143,23 @@ function createTray() {
     return;
   }
   updateTray();
+  buildTrayMenu();
+  // Un clic ouvre la fenêtre ; un double-clic lance une sauvegarde (avec notification de confirmation).
+  bindTrayEvents();
+}
+
+function buildTrayMenu() {
+  if (!tray) return;
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: 'Ouvrir Backin-Time', click: showWindow },
+      { label: mt('Ouvrir Backin-Time'), click: showWindow },
       {
-        label: 'Sauvegarder maintenant',
+        label: mt('Sauvegarder maintenant'),
         click: () => manualBackup().catch((e) => send({ type: 'error', message: e.message })),
       },
       { type: 'separator' },
       {
-        label: 'Quitter Backin-Time (arrête les sauvegardes)',
+        label: mt('Quitter Backin-Time (arrête les sauvegardes)'),
         click: () => {
           quitting = true;
           app.quit();
@@ -158,7 +167,9 @@ function createTray() {
       },
     ])
   );
-  // Un clic ouvre la fenêtre ; un double-clic lance une sauvegarde (avec notification de confirmation).
+}
+
+function bindTrayEvents() {
   let clickTimer = null;
   tray.on('click', () => {
     clearTimeout(clickTimer);
@@ -202,16 +213,16 @@ function toast(title, body, onClick) {
 
 /** Sauvegarde demandée par l'utilisateur : notification de début et de fin, même s'il n'y a rien de neuf. */
 async function manualBackup() {
-  toast('Backin-Time', 'Sauvegarde en cours…');
+  toast('Backin-Time', mt('Sauvegarde en cours…'));
   try {
     const r = await scheduler.backupNow();
     if (r && r.busy) return r;
-    const n = r.skipped ? ` ${r.skipped} fichier(s) ouvert(s) seront repris au prochain passage.` : '';
-    if (r.changed) toast('Sauvegarde terminée', `${r.added} nouveau(x), ${r.modified} modifié(s), ${r.deleted} supprimé(s).${n}`);
-    else toast('Tout est à jour', `Aucun changement depuis la dernière sauvegarde.${n}`);
+    const n = r.skipped ? ' ' + mt('{n} fichier(s) ouvert(s) seront repris au prochain passage.', { n: r.skipped }) : '';
+    if (r.changed) toast(mt('Sauvegarde terminée'), mt('{a} nouveau(x), {m} modifié(s), {d} supprimé(s).', { a: r.added, m: r.modified, d: r.deleted }) + n);
+    else toast(mt('Tout est à jour'), mt('Aucun changement depuis la dernière sauvegarde.') + n);
     return r;
   } catch (e) {
-    toast('Sauvegarde impossible', e.message);
+    toast(mt('Sauvegarde impossible'), e.message);
     throw e;
   }
 }
@@ -220,7 +231,7 @@ async function manualBackup() {
 function updateTray() {
   if (!tray || !trayIcons) return;
   if (trayState.running) {
-    tray.setToolTip('Backin-Time — sauvegarde en cours…');
+    tray.setToolTip(mt('Backin-Time — sauvegarde en cours…'));
     if (!spinTimer) {
       spinTimer = setInterval(() => {
         spinFrame = (spinFrame + 1) % trayIcons.sync.length;
@@ -236,10 +247,10 @@ function updateTray() {
   }
   if (trayState.online) {
     tray.setImage(trayIcons.idle);
-    tray.setToolTip('Backin-Time — protégé · double-clic : sauvegarder maintenant');
+    tray.setToolTip(mt('Backin-Time — protégé · double-clic : sauvegarder maintenant'));
   } else {
     tray.setImage(trayIcons.off);
-    tray.setToolTip('Backin-Time — aucun support externe : sauvegarde impossible');
+    tray.setToolTip(mt('Backin-Time — aucun support externe : sauvegarde impossible'));
   }
 }
 
@@ -318,16 +329,17 @@ function registerIpc() {
     if ('destPath' in allowed) {
       const m = /^([a-zA-Z]):/.exec(String(allowed.destPath || ''));
       if (process.platform === 'win32') {
-        if (!m) return { error: 'Choisissez la lettre d\'un lecteur externe (clé USB ou disque externe).' };
-        if ((process.env.SystemDrive || 'C:').toUpperCase() === m[1].toUpperCase() + ':') return { error: 'Le disque système ne peut pas servir de support de sauvegarde : branchez une clé USB ou un disque externe.' };
+        if (!m) return { error: mt('Choisissez la lettre d’un lecteur externe (clé USB ou disque externe).') };
+        if ((process.env.SystemDrive || 'C:').toUpperCase() === m[1].toUpperCase() + ':') return { error: mt('Le disque système ne peut pas servir de support de sauvegarde : branchez une clé USB ou un disque externe.') };
       }
       allowed.destPath = m ? m[1].toUpperCase() + ':\\' : String(allowed.destPath || '');
-      try { allowed.destDev = String(fs.statSync(allowed.destPath, { bigint: true }).dev); } catch (e) { return { error: e && e.code === 'ENOENT' ? 'Ce lecteur est introuvable. Branchez la clé USB puis réessayez.' : 'Ce lecteur est verrouillé ou illisible (BitLocker ?). Déverrouillez-le dans Windows puis réessayez.' }; }
+      try { allowed.destDev = String(fs.statSync(allowed.destPath, { bigint: true }).dev); } catch (e) { return { error: e && e.code === 'ENOENT' ? mt('Ce lecteur est introuvable. Branchez la clé USB puis réessayez.') : mt('Ce lecteur est verrouillé ou illisible (BitLocker ?). Déverrouillez-le dans Windows puis réessayez.') }; }
     }
     // Nouveau disque choisi : on adopte l'empreinte de son dossier de sauvegarde s'il en a un (sinon elle sera apprise à la première sauvegarde).
     if ('destPath' in allowed) allowed.destId = await engine.Store.ensureId(allowed.destPath).catch(() => '');
     const c = config.set(allowed);
     store = null;
+    if ('lang' in allowed) { buildTrayMenu(); updateTray(); }
     if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!c.launchAtLogin, args: ['--hidden'] });
     return c;
   });
@@ -424,7 +436,7 @@ function registerIpc() {
   // Aperçu : ne supprime rien, annonce ce qui serait supprimé et la place libérée.
   ipcMain.handle('purge:preview', async (_e, policy) => {
     try {
-      if (!config.isConfigured() || !(await getStore().isOnline(config.get().destDev, config.get().destId))) return { error: 'Le support de sauvegarde est introuvable. Branchez la clé USB.' };
+      if (!config.isConfigured() || !(await getStore().isOnline(config.get().destDev, config.get().destId))) return { error: mt('Le support de sauvegarde est introuvable. Branchez la clé USB.') };
       return await engine.purge({ dest: config.get().destPath, policy: policyOf(policy || config.get().retention), dryRun: true });
     } catch (e) {
       return { error: e.message };
@@ -507,6 +519,7 @@ else {
   app.on('before-quit', () => (quitting = true));
   app.whenReady().then(() => {
     config = new Config(app.getPath('userData'));
+    strings.setLangSource(() => (config && config.get().lang) || app.getLocale());
     skins = new Skins(app.getPath('userData'), config);
     scheduler = new Scheduler({
       config,
@@ -520,7 +533,7 @@ else {
       onState: (s) => {
         if ('online' in s) trayState.online = !!s.online;
         // Disque de sauvegarde chiffré et verrouillé : une action de l'utilisateur est indispensable.
-        if (s.locked === true && !trayState.locked) toast('Backin-Time', 'Le disque de sauvegarde est verrouillé (BitLocker). Cliquez ici pour le déverrouiller.', showWindow);
+        if (s.locked === true && !trayState.locked) toast('Backin-Time', mt('Le disque de sauvegarde est verrouillé (BitLocker). Cliquez ici pour le déverrouiller.'), showWindow);
         if ('locked' in s) trayState.locked = !!s.locked;
         if ('running' in s) setRunning(!!s.running);
         updateTray();

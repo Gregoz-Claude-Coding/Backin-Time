@@ -128,12 +128,12 @@ class Store {
   async probe(expectDev, expectId) {
     try {
       const st = await fsp.stat(this.dest, { bigint: true });
-      if (expectDev && String(st.dev) !== String(expectDev)) return 'other';
       // Empreinte : le dossier de sauvegarde de ce disque doit porter l'identifiant mémorisé par l'application.
-      if (expectId) {
-        const id = await Store.readId(this.dest);
-        if (id && id !== expectId) return 'other';
-      }
+      // Elle fait foi : si elle correspond, le disque est le bon même si son numéro de série a changé (reformatage, clonage).
+      const id = expectId ? await Store.readId(this.dest) : '';
+      if (expectId && id && id !== expectId) return 'other';
+      const sameId = !!(expectId && id && id === expectId);
+      if (expectDev && !sameId && String(st.dev) !== String(expectDev)) return 'other';
       if (Store.user) {
         const key = this.dest + '|' + st.dev;
         if (!prepared.has(key)) {
@@ -213,8 +213,8 @@ class Store {
   }
 
   /** Le support est-il présent et lisible ? */
-  async isOnline(expectDev) {
-    return (await this.probe(expectDev)) === 'ok';
+  async isOnline(expectDev, expectId) {
+    return (await this.probe(expectDev, expectId)) === 'ok';
   }
 
   objectPath(hash) {

@@ -1,4 +1,5 @@
 'use strict';
+const { mt } = require('./strings');
 // Remise en place automatique des favoris des navigateurs et de l'accès rapide, dans le profil de l'utilisateur courant.
 const fs = require('fs');
 const path = require('path');
@@ -67,7 +68,7 @@ async function applyExtras(tmp) {
       const pr = path.join(roaming, 'Mozilla', 'Firefox', 'Profiles');
       for (const prof of dirs(path.join(tmp, 'Firefox'))) {
         const dstProf = path.join(pr, prof);
-        if (!fs.existsSync(dstProf)) { report.errors.push(`Firefox (${prof}) : profil absent de ce PC`); continue; }
+        if (!fs.existsSync(dstProf)) { report.errors.push(mt('{p} : profil absent de ce PC', { p: `Firefox (${prof})` })); continue; }
         for (const f of files(path.join(tmp, 'Firefox', prof))) {
           const dst = /\.jsonlz4$/.test(f) ? path.join(dstProf, 'bookmarkbackups', f) : path.join(dstProf, f);
           put(path.join(tmp, 'Firefox', prof, f), dst, report, `Firefox (${prof})`);
@@ -92,12 +93,12 @@ async function applyExtras(tmp) {
 /** Message lisible pour l'utilisateur. */
 function summary(r) {
   const parts = [];
-  if (r.pinned) parts.push(`${r.pinned} dossier${r.pinned > 1 ? 's' : ''} épinglé${r.pinned > 1 ? 's' : ''} dans l’accès rapide`);
+  if (r.pinned) parts.push(mt(r.pinned > 1 ? '{n} dossiers épinglés dans l’accès rapide' : '{n} dossier épinglé dans l’accès rapide', { n: r.pinned }));
   const names = [...new Set(r.done)];
-  if (names.length) parts.push(`restauré : ${names.join(', ')}`);
-  if (r.blocked.length) parts.push(`fermez ${r.blocked.join(', ')} puis recommencez`);
+  if (names.length) parts.push(mt('restauré : {x}', { x: names.join(', ') }));
+  if (r.blocked.length) parts.push(mt('fermez {x} puis recommencez', { x: r.blocked.join(', ') }));
   if (r.errors.length) parts.push(r.errors.join(' ; '));
-  return parts.join(' · ') || 'Rien à restaurer.';
+  return parts.join(' · ') || mt('Rien à restaurer.');
 }
 
 module.exports = { applyExtras, summary };

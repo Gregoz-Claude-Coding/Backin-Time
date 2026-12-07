@@ -1,5 +1,6 @@
 'use strict';
 const fsp = require('fs').promises;
+const { mt } = require('./strings');
 const { runBackup, purge, defaultFree, Store } = require('../engine');
 
 const GIB = 1024 ** 3;
@@ -98,6 +99,10 @@ class Scheduler {
       this.lastRelocate = Date.now();
       if (await this.relocate()) st = await this.status();
     }
+    if (st === 'ok' && c.destDev) {
+      // Reconnu par son empreinte mais avec un autre numéro de série (reformatage, clonage) : on met la mémoire à jour.
+      try { const dev = String((await fsp.stat(c.destPath, { bigint: true })).dev); if (dev !== String(c.destDev)) this.config.set({ destDev: dev }); } catch { /* disque parti entre-temps */ }
+    }
     if (st === 'ok' && !c.destId) {
       // Mémorise l'empreinte du dossier de sauvegarde dès qu'il existe.
       const id = await Store.ensureId(c.destPath).catch(() => '');
@@ -121,8 +126,8 @@ class Scheduler {
   /** @param {{background?:boolean}} [o] en arrière-plan (automatique) : 2 copies en parallèle au lieu de 4, pour rester discret */
   async backupNow(o = {}) {
     if (this.running) return { busy: true };
-    if (!this.config.isConfigured()) throw new Error('Backin-Time n\'est pas encore configuré.');
-    if (!(await this.online())) throw new Error('Le support de sauvegarde est introuvable. Branchez la clé USB.');
+    if (!this.config.isConfigured()) throw new Error(mt('Backin-Time n’est pas encore configuré.'));
+    if (!(await this.online())) throw new Error(mt('Le support de sauvegarde est introuvable. Branchez la clé USB.'));
     this.running = true;
     this.lastAttempt = Date.now();
     this.onState && this.onState({ running: true });
@@ -180,8 +185,8 @@ Scheduler.prototype.autoPurge = async function autoPurge() {
 
 /** Purge demandée par l'utilisateur (après aperçu et confirmation). */
 Scheduler.prototype.purgeNow = async function purgeNow(policy) {
-  if (this.running) throw new Error('Une opération est déjà en cours. Réessayez dans un instant.');
-  if (!(await this.online())) throw new Error('Le support de sauvegarde est introuvable. Branchez la clé USB.');
+  if (this.running) throw new Error(mt('Une opération est déjà en cours. Réessayez dans un instant.'));
+  if (!(await this.online())) throw new Error(mt('Le support de sauvegarde est introuvable. Branchez la clé USB.'));
   this.running = true;
   this.onState && this.onState({ running: true });
   try {
