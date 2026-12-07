@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, Notification } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -15,6 +15,9 @@ let trayIcons = null;
 const trayState = { online: false, running: false };
 let spinTimer = null;
 let spinFrame = 0;
+let spinSince = 0;
+let spinStopTimer = null;
+const MIN_SPIN_MS = 3000; // l'animation reste visible même si la sauvegarde est instantanée
 let win = null;
 let tray = null;
 let notifiedTray = false;
@@ -121,7 +124,7 @@ function createTray() {
       { label: 'Ouvrir FilesTimer', click: showWindow },
       {
         label: 'Sauvegarder maintenant',
-        click: () => scheduler.backupNow().catch((e) => send({ type: 'error', message: e.message })),
+        click: () => manualBackup().catch((e) => send({ type: 'error', message: e.message })),
       },
       { type: 'separator' },
       {
@@ -134,6 +137,48 @@ function createTray() {
     ])
   );
   tray.on('click', showWindow);
+}
+
+function setRunning(on) {
+  if (on) {
+    clearTimeout(spinStopTimer);
+    spinStopTimer = null;
+    if (!trayState.running) spinSince = Date.now();
+    trayState.running = true;
+  } else if (trayState.running && !spinStopTimer) {
+    const left = MIN_SPIN_MS - (Date.now() - spinSince);
+    if (left <= 0) trayState.running = false;
+    else
+      spinStopTimer = setTimeout(() => {
+        spinStopTimer = null;
+        trayState.running = false;
+        updateTray();
+      }, left);
+  }
+}
+
+function toast(title, body) {
+  try {
+    if (Notification.isSupported()) new Notification({ title, body, icon: ICON, silent: true }).show();
+  } catch {
+    /* notifications indisponibles : sans importance */
+  }
+}
+
+/** Sauvegarde demandée par l'utilisateur : notification de début et de fin, même s'il n'y a rien de neuf. */
+async function manualBackup() {
+  toast('FilesTimer', 'Sauvegarde en cours…');
+  try {
+    const r = await scheduler.backupNow();
+    if (r && r.busy) return r;
+    const n = r.skipped ? ` ${r.skipped} fichier(s) ouvert(s) seront repris au prochain passage.` : '';
+    if (r.changed) toast('Sauvegarde terminée', `${r.added} nouveau(x), ${r.modified} modifié(s), ${r.deleted} supprimé(s).${n}`);
+    else toast('Tout est à jour', `Aucun changement depuis la dernière sauvegarde.${n}`);
+    return r;
+  } catch (e) {
+    toast('Sauvegarde impossible', e.message);
+    throw e;
+  }
 }
 
 /** Icône de zone de notification : grise sans support, en couleur au repos, flèche tournante pendant la sauvegarde. */
@@ -214,7 +259,7 @@ function registerIpc() {
 
   ipcMain.handle('backup:now', async () => {
     try {
-      return await scheduler.backupNow();
+      return await manualBackup();
     } catch (e) {
       return { error: e.message };
     }
@@ -319,12 +364,13 @@ else {
       onDone: (r) => send({ type: 'backup-done', ...r }),
       onState: (s) => {
         if ('online' in s) trayState.online = !!s.online;
-        if ('running' in s) trayState.running = !!s.running;
+        if ('running' in s) setRunning(!!s.running);
         updateTray();
         send({ type: 'state', ...s });
       },
       onPurged: (r) => send({ type: 'purged', ...r }),
     });
+    if (process.platform === 'win32') app.setAppUserModelId('app.filestimer.desktop');
     // Service de fond discret : priorité CPU/disque réduite pour ne jamais gêner l'utilisateur.
     try { os.setPriority(process.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
     registerIpc();
