@@ -707,6 +707,75 @@
   }
   S.rootOk = () => enabledSources().some((s) => s.id === S.root);
 
+
+  // ---------- Décors (fonds d'écran) ----------
+  const builtinUrl = (file) => `url("../../assets/skins/${file}")`;
+  async function applySkin(list) {
+    const info = list || (await api.skins());
+    S.skinInfo = info;
+    let cur = info.skins.find((x) => x.id === info.current) || info.skins.find((x) => x.id === 'aurore') || info.skins[0];
+    const bg = $('#bg');
+    if (cur && cur.custom) {
+      try { bg.style.backgroundImage = `url("${await api.skinImage(cur.id)}")`; } catch { cur = info.skins[0]; }
+    }
+    if (cur && !cur.custom) bg.style.backgroundImage = builtinUrl(cur.file);
+    bg.style.setProperty('--dim', String((info.dim || 0) / 100));
+    $('#skins').replaceChildren(
+      h('div', { class: 'label' }, 'Décor'),
+      h('button', { type: 'button', class: 'skin-btn', onclick: openSkins, title: 'Changer le décor ou ajouter votre image' }, cur ? cur.label : 'Décor', h('span', { class: 'chev', 'aria-hidden': 'true' }, '▾'))
+    );
+  }
+
+  async function openSkins() {
+    let info = await api.skins();
+    const close = () => ov.remove();
+    const grid = h('div', { class: 'skin-grid' });
+    const dimVal = h('b', {}, `${info.dim || 0} %`);
+    const pick = async (sk) => {
+      const r = await api.skinSet(sk.id);
+      if (r && r.error) return toast(r.error, true);
+      info = await api.skins();
+      await applySkin(info);
+      draw();
+    };
+    const draw = () => {
+      const tiles = info.skins.map((sk) => {
+        const img = h('div', { class: 'thumb' });
+        api.skinThumb(sk.id).then((u) => { if (u) img.style.backgroundImage = `url("${u}")`; });
+        return h('div', { class: 'tile' + (sk.id === info.current ? ' on' : ''), role: 'button', tabindex: 0, 'aria-label': 'Décor ' + sk.label, onclick: () => pick(sk), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(sk); } } },
+          img, h('span', {}, sk.label),
+          sk.custom ? h('button', { type: 'button', class: 'del', title: 'Supprimer cette image', 'aria-label': 'Supprimer ' + sk.label, onclick: async (e) => {
+            e.stopPropagation();
+            const r = await api.skinRemove(sk.id);
+            if (r && r.error) return toast(r.error, true);
+            info = await api.skins();
+            await applySkin(info);
+            draw();
+          } }, '✕') : null);
+      });
+      tiles.push(h('div', { class: 'tile add', role: 'button', tabindex: 0, onclick: addOwn, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); addOwn(); } } }, h('div', { class: 'thumb plus' }, '+'), h('span', {}, 'Mon image…')));
+      grid.replaceChildren(...tiles);
+    };
+    const addOwn = async () => {
+      const r = await api.skinAdd();
+      if (r.canceled) return;
+      if (r.error) return toast(r.error, true);
+      info = await api.skins();
+      await applySkin(info);
+      draw();
+    };
+    const dim = h('input', { type: 'range', min: 0, max: 70, step: 5, value: info.dim || 0, 'aria-label': 'Assombrir le fond', oninput: (e) => { dimVal.textContent = `${e.target.value} %`; $('#bg').style.setProperty('--dim', String(e.target.value / 100)); }, onchange: async (e) => { await api.saveConfig({ skinDim: Number(e.target.value) }); } });
+    const ov = h('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Choisir le décor', onclick: (e) => { if (e.target === ov) close(); } },
+      h('div', { class: 'dlg', style: 'width:760px' },
+        h('h2', {}, 'Décor'),
+        h('p', {}, 'Choisissez un fond d’écran, ou ajoutez votre propre image (JPG, PNG ou BMP, au moins 800 × 450 px). Elle est copiée dans l’application : le fichier d’origine peut être déplacé.'),
+        grid,
+        h('label', { class: 'chk', style: 'display:flex;align-items:center;gap:10px;margin-top:10px' }, 'Assombrir le fond ', dim, dimVal),
+        h('div', { class: 'foot' }, h('button', { type: 'button', class: 'btn primary', onclick: close }, 'Terminer'))));
+    $('#modal-host').append(ov);
+    draw();
+  }
+
   // ---------- Démarrage ----------
   async function boot() {
     fit();
@@ -714,8 +783,7 @@
     S.cfg = st.config;
     S.online = st.online;
     S.running = st.running;
-    $('#bg').style.backgroundImage = 'url("../../assets/skins/aurore.jpg")';
-    $('#skins').replaceChildren(h('div', { class: 'label' }, 'Décor'), h('button', { type: 'button', 'aria-pressed': 'true' }, 'Aurore'), h('div', { class: 'soon' }, 'D’autres décors et vos propres images arrivent bientôt.'));
+    await applySkin();
 
     $('#btn-close').onclick = () => api.close();
     $('#btn-older').onclick = () => setPos(S.pos + 1);

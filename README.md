@@ -104,6 +104,17 @@ FilesTimer ne touche pas aux fichiers en cours d'utilisation : un fichier Office
 conservée, et il est sauvegardé au passage suivant, une fois fermé. La lecture se fait en partage
 (aucun blocage pour Word, Excel…) et chaque copie est vérifiée (le fichier ne doit pas avoir changé).
 
+## Décors et fonds personnalisés
+
+Le bouton **Décor** (en haut à gauche) ouvre une galerie : 6 décors fournis (Aurore, Lune, Nébuleuse,
+Désert, Océan, Forêt), une tuile **Mon image…** pour ajouter la vôtre (JPG, PNG ou BMP, au moins
+800 × 450 px, 60 Mo max, 12 images au plus) et un curseur **Assombrir le fond** pour garder les
+fenêtres lisibles. Une image ajoutée est copiée dans les données de l'application (réduite à 2560 px,
+ré-encodée en JPEG) : le fichier d'origine peut être déplacé. La croix sur une tuile la supprime.
+
+Ajouter un décor fourni : déposer l'image dans `assets/skins/` et ajouter une ligne à
+`assets/skins/skins.json`.
+
 ## Plein écran et bouton Quitter
 
 L'application s'ouvre en plein écran (immersif). Le bouton **Quitter** en haut à droite ferme la
@@ -151,7 +162,7 @@ empêche une sauvegarde et une purge de tourner en même temps sur la clé. La s
 
 ## État du projet et suite
 
-Version 0.2.2. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
+Version 0.3.0. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
 restauration (fichiers et dossiers, avec gestion des conflits), assistant de configuration,
 planification, purge et conservation, décor Aurore.
 

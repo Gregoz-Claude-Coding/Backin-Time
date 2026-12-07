@@ -7,6 +7,7 @@ const { Config } = require('./config');
 const { Scheduler } = require('./scheduler');
 const { listRemovableDrives } = require('./drives');
 const engine = require('../engine');
+const { Skins } = require('./skins');
 
 const ICONS = path.join(__dirname, '..', '..', 'assets', 'icons');
 const ICON = path.join(ICONS, 'app.png');
@@ -20,6 +21,7 @@ let spinStopTimer = null;
 const MIN_SPIN_MS = 3000; // l'animation reste visible même si la sauvegarde est instantanée
 let win = null;
 let tray = null;
+let skins = null;
 let notifiedTray = false;
 let quitting = false;
 let config;
@@ -251,7 +253,7 @@ function registerIpc() {
 
   ipcMain.handle('config:save', (_e, patch) => {
     const allowed = {};
-    for (const k of ['destPath', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens']) if (k in patch) allowed[k] = patch[k];
+    for (const k of ['destPath', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens', 'skinDim']) if (k in patch) allowed[k] = patch[k];
     if ('destPath' in allowed) {
       const m = /^([a-zA-Z]):/.exec(String(allowed.destPath || ''));
       if (process.platform === 'win32') {
@@ -357,6 +359,44 @@ function registerIpc() {
     shell.showItemInFolder(p);
   });
 
+  // ----- Décors -----
+  ipcMain.handle('skin:list', () => skins.list());
+  ipcMain.handle('skin:thumb', (_e, id) => {
+    try {
+      return skins.thumb(String(id));
+    } catch {
+      return null;
+    }
+  });
+  ipcMain.handle('skin:image', (_e, id) => skins.image(String(id)));
+  ipcMain.handle('skin:set', (_e, id) => {
+    id = String(id);
+    if (!skins.list().skins.some((s) => s.id === id)) return { error: 'Décor inconnu' };
+    config.set({ skin: id });
+    return { ok: true };
+  });
+  ipcMain.handle('skin:add', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Choisir une image de fond',
+      properties: ['openFile'],
+      filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'bmp'] }],
+    });
+    if (r.canceled || !r.filePaths[0]) return { canceled: true };
+    try {
+      return { skin: skins.add(r.filePaths[0]) };
+    } catch (e) {
+      return { error: e.message };
+    }
+  });
+  ipcMain.handle('skin:remove', (_e, id) => {
+    try {
+      skins.remove(String(id));
+      return { ok: true };
+    } catch (e) {
+      return { error: e.message };
+    }
+  });
+
   ipcMain.handle('win:minimize', () => win && win.minimize());
   ipcMain.handle('win:close', () => win && win.close());
 }
@@ -368,6 +408,7 @@ else {
   app.on('before-quit', () => (quitting = true));
   app.whenReady().then(() => {
     config = new Config(app.getPath('userData'));
+    skins = new Skins(app.getPath('userData'), config);
     scheduler = new Scheduler({
       config,
       onProgress: (p) => send({ type: 'progress', ...p }),

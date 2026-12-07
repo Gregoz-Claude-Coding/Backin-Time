@@ -29,11 +29,14 @@
     ],
   };
   const listeners = [];
+  let customSkins = [];
+  let curSkin = 'aurore';
+  let skinDim = 0;
   window.api = {
     getState: async () => ({ config: JSON.parse(JSON.stringify(cfg)), configured: !location.hash.includes('setup'), online: !location.hash.includes('offline'), running: false, version: 'dev', platform: 'mock' }),
     listDrives: async () => (location.hash.includes('nodrive') ? [] : [{ path: 'E:\\', letter: 'E:', label: 'CLE_USB', removable: true, size: 128e9, free: 96e9, fs: 'exFAT' }]),
     pickFolder: async () => 'D:\\Sortie',
-    saveConfig: async (p) => Object.assign(cfg, p),
+    saveConfig: async (p) => { if ('skinDim' in p) skinDim = p.skinDim; return Object.assign(cfg, p); },
     backupNow: async () => ({ changed: false }),
     listSnapshots: async () => (location.hash.includes('offline') ? { online: false, snapshots: [] } : { online: true, snapshots: snaps }),
     listDir: async ({ snapshotId, root, rel }) => {
@@ -47,6 +50,12 @@
     restore: async ({ items }) => { items.forEach((i) => restored.add(i.rel)); return { restored: items.length, replaced: 0, kept: 0, skipped: 0, errors: [] }; },
     purgePreview: async () => ({ dryRun: true, deleted: [{ id: 'a', time: now - 3500 * H }, { id: 'b', time: now - 2500 * H }], kept: 6, freedBytes: 3.2e9, usedBytes: 14e9, freeBytes: 96e9, totalBytes: 128e9, orphanBytes: 0 }),
     purgeRun: async () => ({ deleted: [{ id: 'a' }, { id: 'b' }], kept: 6, freedBytes: 3.2e9 }),
+    skins: async () => ({ skins: [{ id: 'aurore', label: 'Aurore', file: 'aurore.jpg' }, { id: 'lune', label: 'Lune', file: 'lune.jpg' }, { id: 'nebuleuse', label: 'Nébuleuse', file: 'nebuleuse.jpg' }, { id: 'desert', label: 'Désert', file: 'desert.jpg' }, { id: 'ocean', label: 'Océan', file: 'ocean.jpg' }, { id: 'foret', label: 'Forêt', file: 'foret.jpg' }, ...customSkins], current: curSkin, dim: skinDim }),
+    skinThumb: async (id) => { const b = customSkins.find((c) => c.id === id); return b ? b.url : '../../assets/skins/' + ({ aurore: 'aurore', lune: 'lune', nebuleuse: 'nebuleuse', desert: 'desert', ocean: 'ocean', foret: 'foret' }[id]) + '.jpg'; },
+    skinImage: async (id) => customSkins.find((c) => c.id === id).url,
+    skinSet: async (id) => { curSkin = id; return { ok: true }; },
+    skinAdd: async () => { const id = 'custom-' + (customSkins.length + 1) + 'abcdef'; const c = document.createElement('canvas'); c.width = 320; c.height = 180; const x = c.getContext('2d'); const g = x.createLinearGradient(0, 0, 320, 180); g.addColorStop(0, '#ff7a59'); g.addColorStop(1, '#3a1c71'); x.fillStyle = g; x.fillRect(0, 0, 320, 180); const url = c.toDataURL('image/jpeg'); customSkins.push({ id, label: 'Mon image', custom: true, url }); curSkin = id; return { skin: { id } }; },
+    skinRemove: async (id) => { customSkins = customSkins.filter((c) => c.id !== id); if (curSkin === id) curSkin = 'aurore'; return { ok: true }; },
     reveal: async () => {}, minimize: async () => {}, close: async () => {},
     onEvent: (cb) => { listeners.push(cb); return () => {}; },
   };

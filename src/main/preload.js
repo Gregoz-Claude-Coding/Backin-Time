@@ -17,6 +17,12 @@ contextBridge.exposeInMainWorld('api', {
   purgePreview: call('purge:preview'),
   purgeRun: call('purge:run'),
   reveal: call('shell:reveal'),
+  skins: call('skin:list'),
+  skinThumb: call('skin:thumb'),
+  skinImage: call('skin:image'),
+  skinSet: call('skin:set'),
+  skinAdd: call('skin:add'),
+  skinRemove: call('skin:remove'),
   minimize: call('win:minimize'),
   close: call('win:close'),
   onEvent: (cb) => {

@@ -1,0 +1,8 @@
+[
+  { "id": "aurore", "label": "Aurore", "file": "aurore.jpg" },
+  { "id": "lune", "label": "Lune", "file": "lune.jpg" },
+  { "id": "nebuleuse", "label": "Nébuleuse", "file": "nebuleuse.jpg" },
+  { "id": "desert", "label": "Désert", "file": "desert.jpg" },
+  { "id": "ocean", "label": "Océan", "file": "ocean.jpg" },
+  { "id": "foret", "label": "Forêt", "file": "foret.jpg" }
+]

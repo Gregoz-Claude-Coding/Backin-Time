@@ -8,6 +8,7 @@ button{font-family:inherit;color:inherit}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #4cc2ff;outline-offset:2px}
 #bg{position:fixed;inset:0;background:#000 center/cover no-repeat;transition:opacity 1s}
 #bg::after{content:"";position:absolute;left:0;right:0;bottom:0;height:28%;background:linear-gradient(transparent,rgba(0,0,0,.6))}
+#bg::before{content:"";position:absolute;inset:0;background:rgba(0,0,0,var(--dim,0))}
 #drag{position:fixed;left:0;right:0;top:0;height:32px;-webkit-app-region:drag;z-index:5}
 #winctl{position:fixed;top:14px;right:18px;z-index:6;display:flex;-webkit-app-region:no-drag}
 #winctl button{height:34px;padding:0 16px;border-radius:17px;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.28);font:inherit;font-size:13px;font-weight:600;cursor:pointer;color:#fff;backdrop-filter:blur(8px)}
@@ -29,7 +30,16 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 #skins{position:absolute;left:24px;top:70px;width:104px;display:flex;flex-direction:column;gap:6px}
 #skins .label{font-size:11px;letter-spacing:1px;text-transform:uppercase;color:rgba(255,255,255,.62)}
 #skins button{text-align:left;min-height:36px;padding:9px 12px;border-radius:8px;font-size:13px;cursor:pointer;background:rgba(0,103,192,.85);border:1px solid #8fc4ff}
-#skins .soon{font-size:11px;color:rgba(255,255,255,.55);line-height:1.35;margin-top:4px}
+#skins .skin-btn{display:flex;justify-content:space-between;align-items:center;gap:6px}
+#skins .skin-btn .chev{opacity:.8;font-size:11px}
+.skin-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;max-height:46vh;overflow:auto;padding:4px}
+.skin-grid .tile{position:relative;cursor:pointer;border-radius:10px;border:2px solid transparent;padding:4px;text-align:center;font-size:12px;color:#223}
+.skin-grid .tile:hover{background:#eef2f9}
+.skin-grid .tile.on{border-color:#0067c0;background:#e6f1fc}
+.skin-grid .thumb{aspect-ratio:16/9;border-radius:7px;background:#223 center/cover no-repeat;margin-bottom:4px}
+.skin-grid .thumb.plus{display:flex;align-items:center;justify-content:center;font-size:30px;color:#0067c0;background:#e9eef6;border:1.5px dashed #8aa}
+.skin-grid .del{position:absolute;top:8px;right:8px;width:22px;height:22px;border-radius:50%;border:0;background:rgba(0,0,0,.65);color:#fff;font-size:11px;cursor:pointer;line-height:22px;padding:0}
+.skin-grid .del:hover{background:#c42b1c}
 #status-chip{position:absolute;right:24px;top:64px;display:flex;align-items:center;gap:8px;font-size:12px;color:rgba(255,255,255,.85);background:var(--glass);border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:5px 12px;max-width:520px}
 #status-chip .dot{width:7px;height:7px;border-radius:50%;background:#6ccb5f;flex:none}
 #status-chip.off .dot{background:#ff6b6b}

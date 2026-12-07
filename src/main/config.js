@@ -6,6 +6,8 @@ const DEFAULTS = {
   destPath: '',
   sources: [],
   skin: 'aurore',
+  skinDim: 0,
+  customSkins: [],
   intervalMin: 60,
   autoBackup: true,
   launchAtLogin: true,
@@ -36,6 +38,12 @@ class Config {
     // Le support est désigné par sa lettre de lecteur (ex. « E:\\ »).
     const m = /^([a-zA-Z]):/.exec(String(next.destPath || ''));
     if (m) next.destPath = m[1].toUpperCase() + ':\\';
+    next.customSkins = (Array.isArray(next.customSkins) ? next.customSkins : [])
+      .filter((x) => x && /^custom-[a-z0-9]{6,20}$/.test(String(x.id)))
+      .map((x) => ({ id: String(x.id), label: String(x.label || 'Mon image').slice(0, 24) }));
+    next.skinDim = Math.max(0, Math.min(70, Math.round(Number(next.skinDim) || 0)));
+    // Le décor choisi doit exister : sinon retour à Aurore.
+    if (!(String(next.skin) === 'aurore' || /^[\w-]+$/.test(String(next.skin)) && !String(next.skin).startsWith('custom-') || next.customSkins.some((x) => x.id === next.skin))) next.skin = 'aurore';
     next.wheelSens = Math.max(1, Math.min(10, Math.round(Number(next.wheelSens) || 7)));
     next.destDev = String(next.destDev || '');
     next.intervalMin = Math.max(5, Math.min(1440, Number(next.intervalMin) || 60));
