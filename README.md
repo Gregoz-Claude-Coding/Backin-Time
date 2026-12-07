@@ -138,3 +138,16 @@ planification, purge et conservation, décor Aurore.
 
 À venir : décors supplémentaires et fonds personnalisés, copie des fichiers ouverts via VSS, chiffrement optionnel, détection des
 renommages, vérification d'intégrité de la clé.
+
+## Licence
+
+[MIT](LICENSE).
+
+## Politique de signature de code et confidentialité
+
+- Les versions publiées sont compilées par GitHub Actions à partir de ce dépôt public, puis signées
+  (une fois la signature en place) par le service de signature du projet. Aucune version signée n'est
+  produite en dehors de ce workflow.
+- Rôles : l'auteur du dépôt est seul « committer » et « approbateur » des signatures.
+- **Confidentialité** : FilesTimer ne transmet aucune donnée à un serveur. Vos fichiers sont copiés
+  uniquement vers le support externe que vous avez choisi ; aucune télémétrie, aucun compte, aucun accès réseau.

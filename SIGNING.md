@@ -32,6 +32,18 @@ certificat `.pfx` exportable.
    *Settings → Secrets and variables → Actions*.
 3. Relancer le build : l'installateur sort signé.
 
+## Voie retenue : SignPath Foundation (dépôt public, particulier)
+
+1. Rendez le dépôt public : GitHub → *Settings → General → Danger Zone → Change visibility →
+   Make public*. Le dépôt contient une licence MIT et aucune donnée personnelle.
+2. Déposez la demande sur <https://signpath.org/apply> (formulaire « SignPath Foundation ») : nom du
+   projet, URL du dépôt, licence MIT, description. Ils examinent le projet ; un projet très récent
+   peut être refusé ou demander un délai : si c'est le cas, passez à Artifact Signing.
+3. Une fois accepté, vous créez un compte SignPath, vous me donnez le nom de l'organisation et du
+   projet (identifiants non secrets), et vous ajoutez un jeton d'API comme secret GitHub
+   `SIGNPATH_API_TOKEN`. J'ajoute alors l'étape `signpath/github-action-submit-signing-request` au workflow.
+4. Le certificat sera au nom de « SignPath Foundation » (et non le vôtre), ce qui est normal.
+
 ## En attendant
 
 - Téléchargez l'installateur depuis une **Release** plutôt que depuis le zip d'artefact.
