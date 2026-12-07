@@ -13,10 +13,18 @@ const PS_FULL = [
   "$sys=$env:SystemDrive; $usb=@();",
   "try { Get-CimInstance Win32_DiskDrive | Where-Object { $_.InterfaceType -eq 'USB' -or $_.PNPDeviceID -like 'USBSTOR*' -or $_.PNPDeviceID -like 'USB\\*' -or $_.MediaType -like 'Removable*' } | ForEach-Object {",
   "  foreach ($p in @(Get-CimAssociatedInstance -InputObject $_ -ResultClassName Win32_DiskPartition)) { foreach ($l in @(Get-CimAssociatedInstance -InputObject $p -ResultClassName Win32_LogicalDisk)) { $usb += $l.DeviceID } } } } catch {};",
+  // Disque physique du système et bus de chaque disque (module Storage) : un disque dur USB en mode UASP s'annonce « SCSI »,
+  // pas « USB » ; on le reconnaît alors parce qu'il n'est pas le disque du système.
+  "$sysDisk=$null; try { $sysDisk=(Get-Partition -DriveLetter $sys.TrimEnd(':') -ErrorAction Stop).DiskNumber } catch {};",
+  "$bus=@{}; try { Get-Disk -ErrorAction Stop | ForEach-Object { $bus[[int]$_.Number]=[string]$_.BusType } } catch {};",
   "$sh=$null; try { $sh = New-Object -ComObject Shell.Application } catch {};",
   "$r=@(Get-CimInstance Win32_LogicalDisk | Where-Object { $_.DeviceID -ne $sys -and ($_.DriveType -eq 2 -or $_.DriveType -eq 3) } | ForEach-Object {",
   "  $bl=$null; try { if ($sh) { $bl = $sh.NameSpace($_.DeviceID + '\\').Self.ExtendedProperty('System.Volume.BitLockerProtection') } } catch {}",
-  "  [pscustomobject]@{ DeviceID=$_.DeviceID; DriveType=$_.DriveType; VolumeName=$_.VolumeName; Size=$_.Size; FreeSpace=$_.FreeSpace; FileSystem=$_.FileSystem; BitLocker=$bl; External=(($_.DriveType -eq 2) -or ($usb -contains $_.DeviceID)) } });",
+  "  $dn=$null; try { $dn=(Get-Partition -DriveLetter $_.DeviceID.TrimEnd(':') -ErrorAction Stop).DiskNumber } catch {}",
+  "  $bt=''; if ($dn -ne $null -and $bus.ContainsKey([int]$dn)) { $bt=$bus[[int]$dn] }",
+  "  $ext=(($_.DriveType -eq 2) -or ($usb -contains $_.DeviceID) -or (@('USB','1394','SD','MMC') -contains $bt) -or ($dn -ne $null -and $sysDisk -ne $null -and $dn -ne $sysDisk));",
+  "  if ($dn -ne $null -and $sysDisk -ne $null -and $dn -eq $sysDisk -and $_.DriveType -ne 2) { $ext=$false }",
+  "  [pscustomobject]@{ DeviceID=$_.DeviceID; DriveType=$_.DriveType; VolumeName=$_.VolumeName; Size=$_.Size; FreeSpace=$_.FreeSpace; FileSystem=$_.FileSystem; BitLocker=$bl; Bus=$bt; External=$ext } });",
   "ConvertTo-Json -Compress -InputObject $r",
 ].join('\n');
 
