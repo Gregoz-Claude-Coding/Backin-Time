@@ -146,7 +146,7 @@ function registerIpc() {
 
   ipcMain.handle('config:save', (_e, patch) => {
     const allowed = {};
-    for (const k of ['destPath', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin']) if (k in patch) allowed[k] = patch[k];
+    for (const k of ['destPath', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim']) if (k in patch) allowed[k] = patch[k];
     const c = config.set(allowed);
     store = null;
     if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!c.launchAtLogin, args: ['--hidden'] });
@@ -217,6 +217,27 @@ function registerIpc() {
     return res;
   });
 
+  const policyOf = (p) => ({
+    mode: p && p.mode === 'keep-all' ? 'keep-all' : 'smart',
+    maxAgeDays: Math.max(0, Math.min(36500, Math.round(Number(p && p.maxAgeDays) || 0))),
+  });
+  // Aperçu : ne supprime rien, annonce ce qui serait supprimé et la place libérée.
+  ipcMain.handle('purge:preview', async (_e, policy) => {
+    try {
+      if (!config.isConfigured() || !(await getStore().isOnline())) return { error: 'Le support de sauvegarde est introuvable. Branchez la clé USB.' };
+      return await engine.purge({ dest: config.get().destPath, policy: policyOf(policy || config.get().retention), dryRun: true });
+    } catch (e) {
+      return { error: e.message };
+    }
+  });
+  ipcMain.handle('purge:run', async (_e, policy) => {
+    try {
+      return await scheduler.purgeNow(policyOf(policy || config.get().retention));
+    } catch (e) {
+      return { error: e.message };
+    }
+  });
+
   ipcMain.handle('shell:reveal', (_e, { root, rel }) => {
     const p = engine.safeJoin(guardRoot(root).path, rel || '');
     shell.showItemInFolder(p);
@@ -238,6 +259,7 @@ else {
       onProgress: (p) => send({ type: 'progress', ...p }),
       onDone: (r) => send({ type: 'backup-done', ...r }),
       onState: (s) => send({ type: 'state', ...s }),
+      onPurged: (r) => send({ type: 'purged', ...r }),
     });
     registerIpc();
     createTray();

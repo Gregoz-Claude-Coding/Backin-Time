@@ -69,12 +69,29 @@ de son dossier `FilesTimer`.
 - Aucun chemin ne peut sortir de sa racine à la restauration (`..` refusé).
 - Les fichiers restaurés sont écrits sous un nom temporaire puis renommés.
 
+## Purge et conservation
+
+Les sauvegardes s'accumulent ; FilesTimer en supprime certaines pour libérer de la place
+(Paramètres → « 4. Conservation et espace »).
+
+- **Politique intelligente** (par défaut) : tout garder pendant 24 h, puis une sauvegarde par jour
+  pendant 30 jours, une par semaine pendant un an, une par mois au-delà. La plus récente est
+  toujours conservée.
+- **Tout garder** : aucune suppression liée à l'ancienneté.
+- **Âge maximal** (optionnel) : supprime ce qui a plus de 1, 2 ou 5 ans.
+- **Libération automatique** (activée par défaut) : quand la clé est presque pleine, les plus
+  anciennes sauvegardes sont supprimées jusqu'à retrouver de la place (au moins une est toujours gardée).
+  Un nettoyage automatique tourne après une sauvegarde, au plus toutes les 6 h.
+- **Nettoyer maintenant…** : aperçu (nombre de sauvegardes, espace libéré) puis confirmation.
+
+Seuls les fichiers qui n'appartiennent plus à aucune sauvegarde conservée sont effacés. Un verrou
+empêche une sauvegarde et une purge de tourner en même temps sur la clé. La suppression est irréversible.
+
 ## État du projet et suite
 
 Version 0.1. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
 restauration (fichiers et dossiers, avec gestion des conflits), assistant de configuration,
-planification, décor Aurore.
+planification, purge et conservation, décor Aurore.
 
-À venir : décors supplémentaires et fonds personnalisés, politique de conservation (purge des
-vieux instantanés), copie des fichiers ouverts via VSS, chiffrement optionnel, détection des
+À venir : décors supplémentaires et fonds personnalisés, copie des fichiers ouverts via VSS, chiffrement optionnel, détection des
 renommages, vérification d'intégrité de la clé.

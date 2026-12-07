@@ -18,6 +18,7 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const { pipeline } = require('stream/promises');
 const { Transform } = require('stream');
+const os = require('os');
 const { promisify } = require('util');
 
 const gzip = promisify(zlib.gzip);
@@ -57,6 +58,46 @@ class Store {
     for (const f of await fsp.readdir(this.tmpDir).catch(() => [])) {
       await fsp.rm(path.join(this.tmpDir, f), { force: true }).catch(() => {});
     }
+  }
+
+
+  /**
+   * Verrou exclusif sur le support : une seule opération d'écriture
+   * (sauvegarde ou purge) à la fois. Un verrou laissé par un processus mort
+   * de cette machine, ou vieux de plus de 12 h, est repris.
+   * @returns {Promise<() => Promise<void>>} fonction de libération
+   */
+  async acquireLock(kind) {
+    await fsp.mkdir(this.base, { recursive: true });
+    const file = path.join(this.base, 'lock');
+    const body = JSON.stringify({ pid: process.pid, host: os.hostname(), kind, time: Date.now() });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await fsp.writeFile(file, body, { flag: 'wx' });
+        return async () => {
+          await fsp.rm(file, { force: true }).catch(() => {});
+        };
+      } catch (e) {
+        if (e.code !== 'EEXIST') throw e;
+        let stale = false;
+        try {
+          const cur = JSON.parse(await fsp.readFile(file, 'utf8'));
+          if (Date.now() - cur.time > 12 * 3600e3) stale = true;
+          else if (cur.host === os.hostname()) {
+            try {
+              process.kill(cur.pid, 0);
+            } catch (err) {
+              if (err.code === 'ESRCH') stale = true;
+            }
+          }
+        } catch {
+          stale = true; // verrou illisible
+        }
+        if (!stale) break;
+        await fsp.rm(file, { force: true }).catch(() => {});
+      }
+    }
+    throw new Error('Une autre opération FilesTimer est en cours sur ce support.');
   }
 
   async isOnline() {

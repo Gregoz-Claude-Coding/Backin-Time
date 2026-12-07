@@ -45,6 +45,8 @@
     thumb: async () => null,
     restorePreflight: async () => ({ files: 1, conflicts: 0, identical: 0 }),
     restore: async ({ items }) => { items.forEach((i) => restored.add(i.rel)); return { restored: items.length, replaced: 0, kept: 0, skipped: 0, errors: [] }; },
+    purgePreview: async () => ({ dryRun: true, deleted: [{ id: 'a', time: now - 3500 * H }, { id: 'b', time: now - 2500 * H }], kept: 6, freedBytes: 3.2e9, usedBytes: 14e9, freeBytes: 96e9, totalBytes: 128e9, orphanBytes: 0 }),
+    purgeRun: async () => ({ deleted: [{ id: 'a' }, { id: 'b' }], kept: 6, freedBytes: 3.2e9 }),
     reveal: async () => {}, minimize: async () => {}, close: async () => {},
     onEvent: (cb) => { listeners.push(cb); return () => {}; },
   };

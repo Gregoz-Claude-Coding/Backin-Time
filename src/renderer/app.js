@@ -483,6 +483,12 @@
     } else if (m.type === 'state') {
       if ('running' in m) { S.running = m.running; if (!m.running) renderStatus(); }
       if ('online' in m) { S.online = m.online; refreshSnaps(); }
+    } else if (m.type === 'purged') {
+      if (m.error) toast('Nettoyage automatique impossible : ' + m.error, true);
+      else if (m.deleted.length) {
+        toast(`Place libérée automatiquement : ${m.deleted.length} ${plural(m.deleted.length, 'ancienne sauvegarde supprimée', 'anciennes sauvegardes supprimées')} (${fmtSize(m.freedBytes)}).`);
+        refreshSnaps();
+      }
     } else if (m.type === 'error') toast(m.message, true);
   }
 
@@ -490,7 +496,15 @@
   async function openSetup(first) {
     const st = await api.getState();
     const cfg = JSON.parse(JSON.stringify(st.config));
+    cfg.retention = Object.assign({ mode: 'smart', maxAgeDays: 0 }, cfg.retention);
+    if (cfg.autoReclaim === undefined) cfg.autoReclaim = true;
     const drives = await api.listDrives();
+    let space = null;
+    const spaceText = (r) =>
+      !r ? 'Calcul de l’espace utilisé…'
+        : r.error ? r.error
+        : `FilesTimer utilise ${fmtSize(r.usedBytes)} pour ${r.kept + r.deleted.length} ${plural(r.kept + r.deleted.length, 'sauvegarde', 'sauvegardes')}` + (r.totalBytes ? ` · ${fmtSize(r.freeBytes)} libres sur ${fmtSize(r.totalBytes)}` : '');
+    if (!first) api.purgePreview(cfg.retention).then((r) => { space = r; const el = $('#space-info'); if (el) el.textContent = spaceText(r); });
     const sizeTxt = (d) => (d.size ? ` · ${fmtSize(d.free)} libres sur ${fmtSize(d.size)}` : '');
     const draw = () => {
       const onSystem = /^[cC]:/.test(cfg.destPath || '');
@@ -503,7 +517,7 @@
       const prog = h('div', { id: 'setup-prog', hidden: true }, h('div', { class: 'prog' }, h('i')), h('div', { id: 'setup-prog-t', style: 'font-size:12.5px;color:#555' }, ''));
       const save = h('button', { type: 'button', class: 'btn primary', disabled: !cfg.destPath || !cfg.sources.some((s) => s.enabled !== false), onclick: async () => {
         save.disabled = true;
-        await api.saveConfig({ destPath: cfg.destPath, sources: cfg.sources, intervalMin: cfg.intervalMin, autoBackup: cfg.autoBackup, launchAtLogin: cfg.launchAtLogin });
+        await api.saveConfig({ destPath: cfg.destPath, sources: cfg.sources, intervalMin: cfg.intervalMin, autoBackup: cfg.autoBackup, launchAtLogin: cfg.launchAtLogin, retention: cfg.retention, autoReclaim: cfg.autoReclaim });
         S.cfg = (await api.getState()).config;
         if (!S.rootOk()) S.root = enabledSources()[0].id;
         if (first) {
@@ -540,6 +554,17 @@
             h('label', { class: 'chk' }, 'Toutes les ', h('select', { 'aria-label': 'Fréquence', onchange: (e) => { cfg.intervalMin = Number(e.target.value); } },
               ...[[15, '15 minutes'], [30, '30 minutes'], [60, 'heure'], [240, '4 heures'], [1440, '24 heures']].map(([v, l]) => h('option', { value: v, selected: cfg.intervalMin === v }, l)))),
             h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: cfg.launchAtLogin, onchange: (e) => { cfg.launchAtLogin = e.target.checked; } }), 'Démarrer FilesTimer avec Windows (en arrière-plan)'),
+            h('h3', {}, '4. Conservation et espace'),
+            h('label', { class: 'chk' }, 'Conserver ', h('select', { 'aria-label': 'Politique de conservation', onchange: (e) => { cfg.retention.mode = e.target.value; } },
+              h('option', { value: 'smart', selected: cfg.retention.mode === 'smart' }, 'intelligemment (recommandé)'),
+              h('option', { value: 'keep-all', selected: cfg.retention.mode === 'keep-all' }, 'toutes les sauvegardes'))),
+            h('div', { class: 'p', style: 'font-size:12px;color:#666;line-height:1.4;margin:0 0 6px' }, 'Intelligent : toutes les sauvegardes des dernières 24 h, puis une par jour pendant un mois, une par semaine pendant un an, puis une par mois. Vos fichiers restent récupérables ; seules les sauvegardes intermédiaires disparaissent.'),
+            h('label', { class: 'chk' }, 'Supprimer les sauvegardes de plus de ', h('select', { 'aria-label': 'Âge maximal', onchange: (e) => { cfg.retention.maxAgeDays = Number(e.target.value); } },
+              ...[[0, 'jamais (tant que la place suffit)'], [365, '1 an'], [730, '2 ans'], [1825, '5 ans']].map(([v, l]) => h('option', { value: v, selected: cfg.retention.maxAgeDays === v }, l)))),
+            h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: cfg.autoReclaim, onchange: (e) => { cfg.autoReclaim = e.target.checked; } }), 'Libérer de la place automatiquement quand la clé est presque pleine (supprime les plus anciennes sauvegardes)'),
+            first ? null : h('div', { style: 'display:flex;align-items:center;gap:12px;margin-top:6px' },
+              h('button', { type: 'button', class: 'btn', onclick: () => openPurge(cfg.retention) }, 'Nettoyer maintenant…'),
+              h('span', { id: 'space-info', style: 'font-size:12px;color:#555' }, spaceText(space))),
             prog,
             h('div', { class: 'foot' }, first ? null : h('button', { type: 'button', class: 'btn', onclick: () => $('#modal-host').replaceChildren() }, 'Annuler'), save)
           )
@@ -547,6 +572,39 @@
       );
     };
     draw();
+  }
+
+  // ---------- Purge ----------
+  async function openPurge(policy) {
+    const close = () => ov.remove();
+    const body = h('div', { class: 'dlg', style: 'width:520px' }, h('h2', {}, 'Nettoyer les anciennes sauvegardes'), h('p', {}, 'Calcul en cours…'));
+    const ov = h('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Nettoyage des sauvegardes' }, body);
+    $('#modal-host').append(ov);
+    const r = await api.purgePreview(policy);
+    const foot = (...b) => h('div', { class: 'foot' }, ...b);
+    const btnClose = (label) => h('button', { type: 'button', class: 'btn', onclick: close }, label);
+    if (r.error) return body.replaceChildren(h('h2', {}, 'Nettoyage impossible'), h('p', {}, r.error), foot(btnClose('Fermer')));
+    if (!r.deleted.length) {
+      return body.replaceChildren(h('h2', {}, 'Rien à nettoyer'), h('p', {}, `Les ${r.kept} sauvegardes respectent la politique choisie. FilesTimer utilise ${fmtSize(r.usedBytes)}.`), foot(btnClose('Fermer')));
+    }
+    const times = r.deleted.map((d) => d.time);
+    const go = h('button', { type: 'button', class: 'btn danger', onclick: async () => {
+      go.disabled = true;
+      go.textContent = 'Suppression…';
+      const res = await api.purgeRun(policy);
+      close();
+      if (res.error) toast(res.error, true);
+      else toast(`Nettoyage terminé : ${res.deleted.length} ${plural(res.deleted.length, 'sauvegarde supprimée', 'sauvegardes supprimées')}, ${fmtSize(res.freedBytes)} libérés.`);
+      await refreshSnaps();
+      const el = $('#space-info');
+      if (el) el.textContent = 'Espace mis à jour.';
+    } }, 'Supprimer définitivement');
+    body.replaceChildren(
+      h('h2', {}, 'Nettoyer les anciennes sauvegardes'),
+      h('p', {}, `${r.deleted.length} ${plural(r.deleted.length, 'sauvegarde sera supprimée', 'sauvegardes seront supprimées')} définitivement (du ${fullDate(Math.min(...times))} au ${fullDate(Math.max(...times))}). ${fmtSize(r.freedBytes)} seront libérés et ${r.kept} ${plural(r.kept, 'sauvegarde restera', 'sauvegardes resteront')}.`),
+      h('p', {}, 'Cette action est irréversible : les fichiers qui n’existent que dans ces sauvegardes ne pourront plus être restaurés.'),
+      foot(btnClose('Annuler'), go)
+    );
   }
   S.rootOk = () => enabledSources().some((s) => s.id === S.root);
 

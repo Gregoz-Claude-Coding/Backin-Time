@@ -60,6 +60,15 @@ async function walk(srcId, absDir, rel, excluded, skipPaths, onEntry, errors) {
  */
 async function runBackup({ dest, sources, excludes = DEFAULT_EXCLUDES, onProgress = () => {}, now = Date.now }) {
   const store = new Store(dest);
+  const release = await store.acquireLock('backup');
+  try {
+    return await backupLocked({ store, sources, excludes, onProgress, now });
+  } finally {
+    await release();
+  }
+}
+
+async function backupLocked({ store, sources, excludes, onProgress, now }) {
   await store.init();
   const excluded = makeExcluder(excludes);
   const skipPaths = new Set([path.resolve(store.base)]);

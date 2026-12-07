@@ -1,16 +1,21 @@
 'use strict';
-const { runBackup, Store } = require('../engine');
+const { runBackup, purge, defaultFree, Store } = require('../engine');
+
+const GIB = 1024 ** 3;
+const PURGE_EVERY_MS = 6 * 3600e3;
 
 /**
  * Lance les sauvegardes automatiques : à intervalle régulier, et dès que
  * le support (clé USB) redevient disponible.
  */
 class Scheduler {
-  constructor({ config, onProgress, onDone, onState }) {
+  constructor({ config, onProgress, onDone, onState, onPurged }) {
     this.config = config;
     this.onProgress = onProgress;
     this.onDone = onDone;
     this.onState = onState;
+    this.onPurged = onPurged;
+    this.lastPurge = 0;
     this.running = false;
     this.lastAttempt = 0;
     this.wasOnline = null;
@@ -61,6 +66,7 @@ class Scheduler {
         onProgress: (p) => this.onProgress && this.onProgress(p),
       });
       this.onDone && this.onDone(res);
+      await this.autoPurge();
       return res;
     } finally {
       this.running = false;
@@ -68,5 +74,49 @@ class Scheduler {
     }
   }
 }
+
+/**
+ * Purge automatique après une sauvegarde : applique la politique de
+ * conservation (au plus toutes les 6 h) et libère de la place si la clé
+ * est presque pleine. Une erreur de purge ne fait jamais échouer la sauvegarde.
+ */
+Scheduler.prototype.autoPurge = async function autoPurge() {
+  try {
+    const c = this.config.get();
+    const space = await defaultFree(c.destPath).catch(() => null);
+    let target = 0;
+    if (c.autoReclaim && space && space.total) {
+      const low = Math.max(1 * GIB, 0.05 * space.total);
+      if (space.free < low) target = Math.max(2 * GIB, 0.1 * space.total);
+    }
+    const due = Date.now() - this.lastPurge >= PURGE_EVERY_MS;
+    if (!due && !target) return null;
+    this.lastPurge = Date.now();
+    const r = await purge({ dest: c.destPath, policy: c.retention, targetFreeBytes: target });
+    if (r.deleted.length && this.onPurged) this.onPurged({ ...r, auto: true });
+    return r;
+  } catch (e) {
+    this.onPurged && this.onPurged({ error: e.message, auto: true });
+    return null;
+  }
+};
+
+/** Purge demandée par l'utilisateur (après aperçu et confirmation). */
+Scheduler.prototype.purgeNow = async function purgeNow(policy) {
+  if (this.running) throw new Error('Une opération est déjà en cours. Réessayez dans un instant.');
+  if (!(await this.online())) throw new Error('Le support de sauvegarde est introuvable. Branchez la clé USB.');
+  this.running = true;
+  this.onState && this.onState({ running: true });
+  try {
+    const c = this.config.get();
+    const r = await purge({ dest: c.destPath, policy: policy || c.retention });
+    this.lastPurge = Date.now();
+    this.onPurged && this.onPurged({ ...r, auto: false });
+    return r;
+  } finally {
+    this.running = false;
+    this.onState && this.onState({ running: false });
+  }
+};
 
 module.exports = { Scheduler };

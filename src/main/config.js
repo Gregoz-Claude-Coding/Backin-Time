@@ -9,6 +9,8 @@ const DEFAULTS = {
   intervalMin: 60,
   autoBackup: true,
   launchAtLogin: true,
+  retention: { mode: 'smart', maxAgeDays: 0 },
+  autoReclaim: true,
 };
 
 class Config {
@@ -36,6 +38,12 @@ class Config {
       path: String(s.path),
       enabled: s.enabled !== false,
     }));
+    const r = next.retention || {};
+    next.retention = {
+      mode: r.mode === 'keep-all' ? 'keep-all' : 'smart',
+      maxAgeDays: Math.max(0, Math.min(36500, Math.round(Number(r.maxAgeDays) || 0))),
+    };
+    next.autoReclaim = next.autoReclaim !== false;
     this.data = next;
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = this.file + '.tmp';
