@@ -306,7 +306,13 @@
     try {
       entries = await api.listDir({ snapshotId: sid, root: S.root, rel: S.path });
     } catch (err) {
-      toast('Lecture impossible : ' + (err.message || err), true);
+      // Le plus souvent : la clé vient d'être retirée. On rafraîchit l'état au lieu d'afficher une erreur technique.
+      const r = await api.listSnapshots().catch(() => ({ online: false, snapshots: [] }));
+      if (!r.online) {
+        S.online = false;
+        renderStatus();
+        toast('Le support de sauvegarde a été retiré. Rebranchez la clé pour continuer à remonter dans le temps.', true);
+      } else toast('Lecture impossible : ' + (err.message || err), true);
     }
     if (token !== w.token) return;
     w.entries = entries;
@@ -426,9 +432,22 @@
       }
       S.busy = true;
       toast('Restauration en cours…');
-      const r = await api.restore({ snapshotId: snap.id, items, target, conflict });
+      let r;
+      try {
+        r = await api.restore({ snapshotId: snap.id, items, target, conflict });
+      } catch (err) {
+        S.busy = false;
+        toast('Restauration impossible : le support de sauvegarde n’est plus accessible. Rebranchez la clé puis réessayez.', true);
+        await refreshSnaps();
+        return;
+      }
       S.busy = false;
       const done = r.restored + r.replaced + r.kept;
+      if (r.aborted) {
+        toast(`Restauration interrompue : la clé a été retirée (${done} ${plural(done, 'élément restauré', 'éléments restaurés')} avant l’interruption). Rebranchez-la et recommencez : les fichiers déjà restaurés seront ignorés.`, true);
+        await refreshSnaps();
+        return;
+      }
       if (r.errors.length) toast(`${done} restauré(s), ${r.errors.length} en erreur (fichier verrouillé ou accès refusé).`, true);
       else if (!done) toast('Rien à restaurer : les fichiers sont déjà identiques.');
       else toast(`${done} ${plural(done, 'élément restauré', 'éléments restaurés')} ${mode === 'dir' ? 'dans le dossier choisi' : 'à leur emplacement d’origine'}.`);
@@ -518,7 +537,17 @@
       refreshSnaps();
     } else if (m.type === 'state') {
       if ('running' in m) { S.running = m.running; if (!m.running) renderStatus(); }
-      if ('online' in m) { S.online = m.online; refreshSnaps(); }
+      if ('online' in m) {
+        const was = S.online;
+        S.online = m.online;
+        if (was && !m.online) toast('Le support de sauvegarde a été débranché.', true);
+        else if (!was && m.online) toast('Support de sauvegarde détecté.');
+        refreshSnaps();
+      }
+      if (m.relocated) {
+        toast(`Clé retrouvée sur le lecteur ${m.relocated.slice(0, 2)} (la lettre avait changé).`);
+        api.getState().then((st) => { S.cfg = st.config; renderStatus(); });
+      }
     } else if (m.type === 'purged') {
       if (m.error) toast('Nettoyage automatique impossible : ' + m.error, true);
       else if (m.deleted.length) {

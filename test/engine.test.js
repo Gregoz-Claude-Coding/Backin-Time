@@ -278,3 +278,54 @@ test('fichier modifié à l\'instant : reporté au passage suivant', async () =>
     await sb.cleanup();
   }
 });
+
+test('clé arrachée pendant la sauvegarde : arrêt net, aucun instantané, reprise propre au rebranchement', async () => {
+  const sb = await sandbox();
+  try {
+    for (let i = 0; i < 120; i++) await fsp.writeFile(path.join(sb.docs, `f${i}.txt`), 'contenu ' + i);
+    let pulled = false;
+    await assert.rejects(
+      bk(sb, {
+        onProgress: (p) => {
+          if (!pulled && p.phase === 'copy' && p.done >= 25) {
+            pulled = true;
+            fs.rmSync(sb.usb, { recursive: true, force: true }); // « débranchement »
+          }
+        },
+      }),
+      (e) => e.code === 'SUPPORT_RETIRE'
+    );
+    assert.ok(pulled);
+    // Rebranchement : dossier recréé, avec un verrou orphelin à notre nom (laissé par le retrait brutal).
+    await fsp.mkdir(path.join(sb.usb, 'FilesTimer'), { recursive: true });
+    await fsp.writeFile(path.join(sb.usb, 'FilesTimer', 'lock'), JSON.stringify({ pid: process.pid, host: os.hostname(), kind: 'backup', time: Date.now() }));
+    const r = await bk(sb);
+    assert.equal(r.changed, true);
+    assert.equal(r.added, 120);
+    assert.equal((await new Store(sb.usb).listSnapshots()).length, 1);
+  } finally {
+    await sb.cleanup();
+  }
+});
+
+test('objet tronqué (retrait brutal) : détecté et réécrit ; instantané sans manifest ignoré', async () => {
+  const sb = await sandbox();
+  try {
+    await fsp.writeFile(path.join(sb.desk, 'a.txt'), 'contenu complet et entier');
+    await bk(sb);
+    const store = new Store(sb.usb);
+    const snap = (await store.listSnapshots())[0];
+    const h = (await store.loadManifest(snap.id)).entries['desktop/a.txt'].h;
+    await fsp.writeFile(store.objectPath(h), 'conte'); // tronqué
+    await fsp.writeFile(path.join(sb.desk, 'b.txt'), 'autre'); // force un nouvel instantané
+    const r = await bk(sb);
+    assert.equal(r.changed, true);
+    assert.equal((await fsp.readFile(store.objectPath(h), 'utf8')), 'contenu complet et entier');
+    // meta orpheline (manifest absent) : ignorée
+    await fsp.writeFile(path.join(store.snapsDir, 'fantome.meta.json'), JSON.stringify({ id: 'fantome', time: 1 }));
+    const ids = (await store.listSnapshots()).map((m) => m.id);
+    assert.ok(!ids.includes('fantome'));
+  } finally {
+    await sb.cleanup();
+  }
+});

@@ -116,10 +116,17 @@ async function restore({ dest, snapshotId, items, target, conflict = 'keep-both'
       await fsp.mkdir(path.dirname(dst), { recursive: true });
       const tmp = dst + '.filestimer-tmp';
       await fsp.copyFile(store.objectPath(f.hash), tmp);
+      if ((await fsp.stat(tmp)).size !== f.size) throw Object.assign(new Error('Copie incomplète'), { code: 'COPIE_INCOMPLETE' });
       await fsp.utimes(tmp, new Date(f.mtime), new Date(f.mtime));
       await fsp.rename(tmp, dst);
     } catch (e) {
+      await fsp.rm(f.dst + '.filestimer-tmp', { force: true }).catch(() => {});
       result.errors.push({ path: f.dst, error: e.code || e.message });
+      // Support retiré pendant la restauration : inutile de continuer.
+      if (!(await fsp.stat(dest).then(() => true, () => false))) {
+        result.aborted = 'SUPPORT_RETIRE';
+        break;
+      }
     }
     done++;
     onProgress({ done, total: p.files.length });

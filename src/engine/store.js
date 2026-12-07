@@ -27,6 +27,15 @@ const gunzip = promisify(zlib.gunzip);
 const ROOT_DIR = 'FilesTimer';
 const FORMAT = 1;
 
+const GONE_MSG = 'Le support de sauvegarde a été retiré pendant l\'opération. Rebranchez-le : la sauvegarde reprendra automatiquement.';
+const heldLocks = new Set(); // supports verrouillés par ce processus
+
+function goneError() {
+  const e = new Error(GONE_MSG);
+  e.code = 'SUPPORT_RETIRE';
+  return e;
+}
+
 class Store {
   constructor(dest) {
     this.dest = dest;
@@ -74,7 +83,9 @@ class Store {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         await fsp.writeFile(file, body, { flag: 'wx' });
+        heldLocks.add(file);
         return async () => {
+          heldLocks.delete(file);
           await fsp.rm(file, { force: true }).catch(() => {});
         };
       } catch (e) {
@@ -83,6 +94,8 @@ class Store {
         try {
           const cur = JSON.parse(await fsp.readFile(file, 'utf8'));
           if (Date.now() - cur.time > 12 * 3600e3) stale = true;
+          // Verrou à notre nom mais que nous ne tenons plus : reste d'un retrait brutal de la clé.
+          else if (cur.pid === process.pid && cur.host === os.hostname() && !heldLocks.has(file)) stale = true;
           else if (cur.host === os.hostname()) {
             try {
               process.kill(cur.pid, 0);
@@ -118,10 +131,11 @@ class Store {
     return path.join(this.objectsDir, hash.slice(0, 2), hash);
   }
 
-  async hasObject(hash) {
+  /** L'objet existe-t-il (et, si `size` est donné, a-t-il la bonne taille : un objet tronqué par un retrait brutal est refusé) ? */
+  async hasObject(hash, size) {
     try {
-      await fsp.access(this.objectPath(hash));
-      return true;
+      const st = await fsp.stat(this.objectPath(hash));
+      return size === undefined || st.size === size;
     } catch {
       return false;
     }
@@ -159,17 +173,18 @@ class Store {
     } else {
       this._claimed.add(h);
       try {
-        if (await this.hasObject(h)) {
+        if (await this.hasObject(h, size)) {
           await fsp.rm(tmp, { force: true });
         } else {
           await fsp.mkdir(path.dirname(final), { recursive: true });
+          await fsp.rm(final, { force: true }).catch(() => {}); // objet existant mais tronqué
           try {
             await fsp.rename(tmp, final);
             isNew = true;
           } catch (e) {
             // Windows refuse de renommer sur un fichier existant : si l'objet
             // est apparu entre-temps, c'est bon.
-            if (await this.hasObject(h)) await fsp.rm(tmp, { force: true });
+            if (await this.hasObject(h, size)) await fsp.rm(tmp, { force: true });
             else throw e;
           }
         }
@@ -188,7 +203,9 @@ class Store {
     const tmp = path.join(this.tmpDir, 'snap-' + id);
     await fsp.writeFile(tmp, gz);
     await fsp.rename(tmp, path.join(this.snapsDir, id + '.json.gz'));
-    await fsp.writeFile(path.join(this.snapsDir, id + '.meta.json'), JSON.stringify(meta));
+    const mtmp = path.join(this.tmpDir, 'meta-' + id);
+    await fsp.writeFile(mtmp, JSON.stringify(meta));
+    await fsp.rename(mtmp, path.join(this.snapsDir, id + '.meta.json'));
     this._cache.set(id, manifest);
   }
 
@@ -204,7 +221,9 @@ class Store {
     for (const f of files) {
       if (!f.endsWith('.meta.json')) continue;
       try {
-        metas.push(JSON.parse(await fsp.readFile(path.join(this.snapsDir, f), 'utf8')));
+        const meta = JSON.parse(await fsp.readFile(path.join(this.snapsDir, f), 'utf8'));
+        await fsp.access(path.join(this.snapsDir, meta.id + '.json.gz')); // sans manifest, inutilisable
+        metas.push(meta);
       } catch {
         /* meta corrompue : ignorée */
       }
@@ -228,4 +247,4 @@ class Store {
   }
 }
 
-module.exports = { Store, ROOT_DIR, FORMAT };
+module.exports = { Store, ROOT_DIR, FORMAT, goneError };

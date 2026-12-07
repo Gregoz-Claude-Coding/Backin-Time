@@ -1,7 +1,7 @@
 'use strict';
 const fsp = require('fs').promises;
 const path = require('path');
-const { Store } = require('./store');
+const { Store, goneError } = require('./store');
 const { toKey, makeExcluder, DEFAULT_EXCLUDES } = require('./paths');
 
 const CONCURRENCY = 4;
@@ -142,12 +142,15 @@ async function backupLocked({ store, sources, excludes, onProgress, now }) {
     errors.push({ path: abs, error: code });
     if (prevEntries[key]) entries[key] = prevEntries[key];
   };
+  let gone = false;
+  const stillThere = () => fsp.stat(store.dest).then(() => true, () => false);
   await pool(found, CONCURRENCY, async ({ key, abs, busy }) => {
+    if (gone) return;
     try {
       if (busy) return keepOld(key, abs, 'FICHIER_OUVERT');
       const st = await fsp.stat(abs);
       const old = prevEntries[key];
-      if (old && old.t === 'f' && old.s === st.size && old.m === st.mtimeMs && (await store.hasObject(old.h))) {
+      if (old && old.t === 'f' && old.s === st.size && old.m === st.mtimeMs && (await store.hasObject(old.h, old.s))) {
         entries[key] = old;
       } else if (now() - st.mtimeMs < SETTLE_MS && now() >= st.mtimeMs) {
         return keepOld(key, abs, 'FICHIER_EN_COURS');
@@ -161,6 +164,9 @@ async function backupLocked({ store, sources, excludes, onProgress, now }) {
         else if (old.h !== r.hash) modified++;
       }
     } catch (e) {
+      // Clé arrachée en cours de route ? On arrête tout au lieu d'accumuler des erreurs.
+      if (!gone && !(await stillThere())) gone = true;
+      if (gone) return;
       if (LOCK_CODES.has(e.code)) keepOld(key, abs, 'FICHIER_VERROUILLE');
       else {
         errors.push({ path: abs, error: e.code || e.message });
@@ -170,6 +176,8 @@ async function backupLocked({ store, sources, excludes, onProgress, now }) {
     done++;
     if (done % 25 === 0 || done === total) onProgress({ phase: 'copy', done, total, file: abs });
   });
+
+  if (gone) throw goneError();
 
   let deleted = 0;
   const scanned = new Set(scannedSources.map((s) => s.id));
@@ -207,7 +215,12 @@ async function backupLocked({ store, sources, excludes, onProgress, now }) {
     modified,
     deleted,
   };
-  await store.writeSnapshot(manifest, meta);
+  try {
+    await store.writeSnapshot(manifest, meta);
+  } catch (e) {
+    if (!(await stillThere())) throw goneError();
+    throw e;
+  }
   onProgress({ phase: 'done', done: total, total });
   return { changed: true, id, added, modified, deleted, bytes, skipped, errors };
 }

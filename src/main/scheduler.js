@@ -1,8 +1,13 @@
 'use strict';
+const fsp = require('fs').promises;
 const { runBackup, purge, defaultFree, Store } = require('../engine');
 
 const GIB = 1024 ** 3;
 const PURGE_EVERY_MS = 6 * 3600e3;
+const PROBE_MS = 5000; // détection du branchement / débranchement de la clé (un simple stat)
+const SETTLE_AFTER_PLUG_MS = 3000; // laisse Windows finir de monter le volume
+const RELOCATE_EVERY_MS = 20000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Lance les sauvegardes automatiques : à intervalle régulier, et dès que
@@ -24,7 +29,7 @@ class Scheduler {
 
   start() {
     this.stop();
-    this.timer = setInterval(() => this.tick().catch(() => {}), 60_000);
+    this.timer = setInterval(() => this.tick().catch(() => {}), PROBE_MS);
     setTimeout(() => this.tick().catch(() => {}), 3_000);
   }
 
@@ -39,16 +44,59 @@ class Scheduler {
     return new Store(c.destPath).isOnline(c.destDev);
   }
 
+  /**
+   * La clé a peut-être reçu une autre lettre de lecteur : on la retrouve par le numéro de série
+   * du volume mémorisé à la configuration, puis on met la configuration à jour.
+   */
+  async relocate() {
+    const c = this.config.get();
+    if (process.platform !== 'win32' || !c.destDev) return false;
+    const sys = (process.env.SystemDrive || 'C:').toUpperCase();
+    for (const L of 'DEFGHIJKLMNOPQRSTUVWXYZ') {
+      const root = L + ':\\';
+      if (root === c.destPath || L + ':' === sys) continue;
+      try {
+        const st = await fsp.stat(root, { bigint: true });
+        if (String(st.dev) === String(c.destDev)) {
+          this.config.set({ destPath: root });
+          this.onState && this.onState({ relocated: root });
+          return true;
+        }
+      } catch {
+        /* lecteur absent */
+      }
+    }
+    return false;
+  }
+
   async tick() {
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      await this.tickInner();
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  async tickInner() {
     const c = this.config.get();
     if (!this.config.isConfigured()) return;
-    const online = await this.online();
+    let online = await this.online();
+    if (!online && !this.running && Date.now() - (this.lastRelocate || 0) >= RELOCATE_EVERY_MS) {
+      this.lastRelocate = Date.now();
+      if (await this.relocate()) online = await this.online();
+    }
     const justPlugged = online && this.wasOnline === false;
     if (this.wasOnline !== online) this.onState && this.onState({ online });
     this.wasOnline = online;
     if (!online || !c.autoBackup || this.running) return;
+    if (justPlugged) {
+      await sleep(SETTLE_AFTER_PLUG_MS);
+      if (!(await this.online())) return;
+    }
     const due = Date.now() - this.lastAttempt >= c.intervalMin * 60_000;
-    if (justPlugged || due) await this.backupNow();
+    if (justPlugged || due) await this.backupNow().catch(() => {});
   }
 
   async backupNow() {
@@ -68,6 +116,13 @@ class Scheduler {
       this.onDone && this.onDone(res);
       await this.autoPurge();
       return res;
+    } catch (e) {
+      if (e && e.code === 'SUPPORT_RETIRE') {
+        // Clé arrachée : l'état passe tout de suite à « absent » ; la sauvegarde reprendra au rebranchement.
+        this.wasOnline = false;
+        this.onState && this.onState({ online: false });
+      }
+      throw e;
     } finally {
       this.running = false;
       this.onState && this.onState({ running: false });

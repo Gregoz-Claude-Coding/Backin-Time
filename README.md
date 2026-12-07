@@ -86,6 +86,17 @@ sont proposés ; le disque système est refusé. Sans support externe branché, 
 clairement et la sauvegarde comme la restauration sont impossibles. Le numéro de série du volume est
 mémorisé : une autre clé qui reprendrait la même lettre n'est pas utilisée par erreur.
 
+## Branchement et débranchement à chaud
+
+- Clé branchée **après** le lancement : détectée en moins de 5 s, la sauvegarde démarre après 3 s
+  (le temps que Windows monte le volume). Si Windows lui a donné une autre lettre, FilesTimer la
+  retrouve grâce au numéro de série du volume et met la configuration à jour.
+- Clé **arrachée** pendant une sauvegarde, une restauration ou un nettoyage : l'opération s'arrête
+  net avec un message clair, aucun instantané incomplet n'est enregistré (l'instantané n'est écrit
+  qu'à la toute fin, de façon atomique), les fichiers temporaires sont supprimés au prochain passage
+  et les objets tronqués sont détectés (vérification de taille) puis réécrits. La sauvegarde reprend
+  d'elle-même au rebranchement.
+
 ## Fichiers ouverts
 
 FilesTimer ne touche pas aux fichiers en cours d'utilisation : un fichier Office ouvert (présence de
@@ -140,7 +151,7 @@ empêche une sauvegarde et une purge de tourner en même temps sur la clé. La s
 
 ## État du projet et suite
 
-Version 0.2.1. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
+Version 0.2.2. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
 restauration (fichiers et dossiers, avec gestion des conflits), assistant de configuration,
 planification, purge et conservation, décor Aurore.
 
