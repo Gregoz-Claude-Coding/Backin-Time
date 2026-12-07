@@ -344,3 +344,26 @@ test('Store.probe : support présent, absent, autre volume', async () => {
     await sb.cleanup();
   }
 });
+
+test('utilisateurs : dossier par utilisateur, ancienne sauvegarde rattachée au premier venu, isolation', async () => {
+  const sb = await sandbox();
+  try {
+    await fsp.writeFile(path.join(sb.desk, 'a.txt'), 'secret');
+    await bk(sb); // ancienne disposition à plat
+    assert.ok(fs.existsSync(path.join(sb.usb, 'FilesTimer', 'objects')));
+    Store.user = 'alice';
+    assert.equal(await new Store(sb.usb).probe(), 'ok'); // migration
+    assert.ok(!fs.existsSync(path.join(sb.usb, 'FilesTimer', 'objects')));
+    assert.equal((await new Store(sb.usb).listSnapshots()).length, 1);
+    Store.user = 'bob';
+    assert.equal(await new Store(sb.usb).probe(), 'ok');
+    assert.equal((await new Store(sb.usb).listSnapshots()).length, 0); // bob ne voit rien d'alice
+    const r = await bk(sb);
+    assert.equal(r.added, 1);
+    assert.ok(fs.existsSync(path.join(sb.usb, 'FilesTimer', 'utilisateurs', 'bob', 'objects')));
+    assert.equal((await new Store(sb.usb).listSnapshots()).length, 1);
+  } finally {
+    Store.user = null;
+    await sb.cleanup();
+  }
+});

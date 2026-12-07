@@ -227,7 +227,7 @@
       side.push(h('button', { type: 'button', class: src.id === S.root ? 'on' : '', onclick: () => { S.root = src.id; S.path = ''; clearSel(true); reloadFront(); } }, src.label));
     }
     side.push(h('div', { class: 'h' }, 'Support'));
-    side.push(h('div', { class: 'usb' }, S.cfg.destPath ? `Lecteur ${S.cfg.destPath.slice(0, 2)}` : '—'));
+    side.push(h('div', { class: 'usb' }, S.cfg.destPath ? `Lecteur ${S.cfg.destPath.slice(0, 2)}${S.user ? ' · ' + S.user : ''}` : '—'));
     w.side.replaceChildren(...side);
     // boutons selon contexte
     const live = w.idx === 0;
@@ -883,7 +883,7 @@
   async function boot() {
     fit();
     const st = await api.getState();
-    S.cfg = st.config;
+    S.cfg = st.config; S.user = st.user;
     S.online = st.online;
     S.locked = !!st.locked;
     S.running = st.running;

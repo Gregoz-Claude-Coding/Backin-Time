@@ -49,7 +49,7 @@ test/          tests du moteur
 ### Format sur la clé USB
 
 ```
-<clé>/FilesTimer/
+<clé>/FilesTimer/utilisateurs/<nom Windows>/
   objects/ab/ab12…        contenu de chaque fichier, nommé par son SHA-256 (jamais stocké deux fois)
   snapshots/<date>.json.gz  manifeste complet d'un instantané (arborescence + empreintes)
   snapshots/<date>.meta.json  résumé léger
@@ -85,6 +85,14 @@ Le support se désigne par sa **lettre de lecteur** (ex. `E:`). Seuls les clés 
 sont proposés ; le disque système est refusé. Sans support externe branché, l'application l'indique
 clairement et la sauvegarde comme la restauration sont impossibles. Le numéro de série du volume est
 mémorisé : une autre clé qui reprendrait la même lettre n'est pas utilisée par erreur.
+
+## Plusieurs utilisateurs sur le même poste
+
+Chaque utilisateur Windows a son propre dossier sur le support (`FilesTimer/utilisateurs/<nom>`) : ses sauvegardes, sa purge et son verrou, sans rien partager avec les autres. Deux sessions ouvertes en même temps ne se gênent pas, et un utilisateur ne voit pas les sauvegardes d'un autre dans l'application.
+
+- Une sauvegarde faite avant cette séparation est rattachée au **premier utilisateur qui ouvre le support** après la mise à jour.
+- Sur un support **NTFS**, le dossier de l'utilisateur est protégé par des droits Windows : seuls cet utilisateur et le système y accèdent. Sur **exFAT/FAT32**, Windows ne gère pas de droits : la séparation est alors organisationnelle seulement.
+- Les droits NTFS ne protègent ni contre un administrateur du poste, ni contre quelqu'un qui branche le support sur un autre ordinateur. Pour une vraie confidentialité, chiffrez le support (BitLocker To Go) ; un chiffrement propre à chaque utilisateur pourra être ajouté.
 
 ## Branchement et débranchement à chaud
 
@@ -202,7 +210,7 @@ empêche une sauvegarde et une purge de tourner en même temps sur la clé. La s
 
 ## État du projet et suite
 
-Version 0.7.0. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
+Version 0.8.0. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
 restauration (fichiers et dossiers, avec gestion des conflits), assistant de configuration,
 planification, purge et conservation, décor Aurore.
 

@@ -262,6 +262,7 @@ function registerIpc() {
       online,
       running: scheduler.running,
       version: app.getVersion(),
+      user: engine.Store.user,
       platform: process.platform,
     };
   });
@@ -462,6 +463,8 @@ function registerIpc() {
 
 // Le dossier de données garde son ancien nom (« FilesTimer ») : la configuration existante est conservée malgré le changement de nom.
 app.setPath('userData', path.join(app.getPath('appData'), 'FilesTimer'));
+// Chaque utilisateur Windows a son propre dossier de sauvegarde sur le support.
+engine.Store.user = String(require('os').userInfo().username || 'utilisateur').replace(/[^\w.\- ]/g, '_').slice(0, 64) || 'utilisateur';
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 else {
