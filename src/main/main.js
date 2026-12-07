@@ -253,7 +253,7 @@ function registerIpc() {
     const c = config.get();
     if (!c.sources.length) c.sources = defaultSources();
     else if (!c.extrasAsked || !c.binAsked) Object.assign(c, config.set({ sources: ensureBin(c.extrasAsked ? c : ensureExtras(c)).sources, extrasAsked: true, binAsked: true }));
-    const status = c.destPath ? await getStore().probe(c.destDev) : 'absent';
+    const status = c.destPath ? await getStore().probe(c.destDev, c.destId) : 'absent';
     const online = status === 'ok';
     return {
       config: c,
@@ -310,7 +310,7 @@ function registerIpc() {
     return r.canceled ? null : r.filePaths[0];
   });
 
-  ipcMain.handle('config:save', (_e, patch) => {
+  ipcMain.handle('config:save', async (_e, patch) => {
     const allowed = {};
     for (const k of ['destPath', 'destLabel', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens', 'skinDim', 'sounds']) if (k in patch) allowed[k] = patch[k];
     if (Array.isArray(allowed.sources)) allowed.sources = allowed.sources.map((x) => (x && x.id === EXTRAS_ID ? { ...x, path: extrasDir() } : x && x.id === BIN_ID ? { ...x, path: binDir() } : x));
@@ -323,6 +323,8 @@ function registerIpc() {
       allowed.destPath = m ? m[1].toUpperCase() + ':\\' : String(allowed.destPath || '');
       try { allowed.destDev = String(fs.statSync(allowed.destPath, { bigint: true }).dev); } catch (e) { return { error: e && e.code === 'ENOENT' ? 'Ce lecteur est introuvable. Branchez la clé USB puis réessayez.' : 'Ce lecteur est verrouillé ou illisible (BitLocker ?). Déverrouillez-le dans Windows puis réessayez.' }; }
     }
+    // Nouveau disque choisi : on adopte l'empreinte de son dossier de sauvegarde s'il en a un (sinon elle sera apprise à la première sauvegarde).
+    if ('destPath' in allowed) allowed.destId = await engine.Store.ensureId(allowed.destPath).catch(() => '');
     const c = config.set(allowed);
     store = null;
     if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!c.launchAtLogin, args: ['--hidden'] });
@@ -339,7 +341,7 @@ function registerIpc() {
 
   ipcMain.handle('snaps:list', async () => {
     if (!config.isConfigured()) return { online: false, snapshots: [] };
-    const status = await getStore().probe(config.get().destDev);
+    const status = await getStore().probe(config.get().destDev, config.get().destId);
     if (status !== 'ok') return { online: false, locked: status === 'locked', snapshots: [] };
     return { online: true, snapshots: await getStore().listSnapshots() };
   });
@@ -402,7 +404,7 @@ function registerIpc() {
   // Aperçu : ne supprime rien, annonce ce qui serait supprimé et la place libérée.
   ipcMain.handle('purge:preview', async (_e, policy) => {
     try {
-      if (!config.isConfigured() || !(await getStore().isOnline(config.get().destDev))) return { error: 'Le support de sauvegarde est introuvable. Branchez la clé USB.' };
+      if (!config.isConfigured() || !(await getStore().isOnline(config.get().destDev, config.get().destId))) return { error: 'Le support de sauvegarde est introuvable. Branchez la clé USB.' };
       return await engine.purge({ dest: config.get().destPath, policy: policyOf(policy || config.get().retention), dryRun: true });
     } catch (e) {
       return { error: e.message };

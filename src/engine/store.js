@@ -66,7 +66,7 @@ class Store {
           /* fichier illisible : on le réécrit */
         } else throw e;
       }
-      await fsp.writeFile(metaFile, JSON.stringify({ format: FORMAT, createdAt: Date.now() }));
+      await fsp.writeFile(metaFile, JSON.stringify({ format: FORMAT, createdAt: Date.now(), id: crypto.randomUUID() }));
     }
     // nettoyage des restes d'une sauvegarde interrompue
     for (const f of await fsp.readdir(this.tmpDir).catch(() => [])) {
@@ -123,10 +123,15 @@ class Store {
    * illisible : typiquement un volume BitLocker verrouillé) ou 'other' (une autre clé a repris la lettre :
    * le numéro de série du volume `expectDev` ne correspond pas).
    */
-  async probe(expectDev) {
+  async probe(expectDev, expectId) {
     try {
       const st = await fsp.stat(this.dest, { bigint: true });
       if (expectDev && String(st.dev) !== String(expectDev)) return 'other';
+      // Empreinte : le dossier de sauvegarde de ce disque doit porter l'identifiant mémorisé par l'application.
+      if (expectId) {
+        const id = await Store.readId(this.dest);
+        if (id && id !== expectId) return 'other';
+      }
       if (Store.user) {
         const key = this.dest + '|' + st.dev;
         if (!prepared.has(key)) {
@@ -144,6 +149,29 @@ class Store {
    * Une sauvegarde faite avant cette séparation (dossiers à plat) est rattachée au premier utilisateur
    * qui ouvre le support, puis le dossier est protégé par des droits NTFS quand le volume les gère.
    */
+  /** Fichier d'identité du dossier de sauvegarde de l'utilisateur courant sur ce support. */
+  static idFile(dest) {
+    return path.join(dest, ROOT_DIR, ...(Store.user ? [USERS_DIR, Store.user] : []), 'store.json');
+  }
+
+  /** Empreinte du dossier de sauvegarde ('' si le dossier n'existe pas encore). */
+  static async readId(dest) {
+    try { return String(JSON.parse(await fsp.readFile(Store.idFile(dest), 'utf8')).id || ''); } catch { return ''; }
+  }
+
+  /** Lit l'empreinte, en la créant pour une sauvegarde plus ancienne qui n'en a pas ('' si aucun dossier). */
+  static async ensureId(dest) {
+    const f = Store.idFile(dest);
+    let m;
+    try { m = JSON.parse(await fsp.readFile(f, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return ''; m = {}; }
+    if (!m.id) {
+      m.id = crypto.randomUUID();
+      await fsp.writeFile(f + '.tmp', JSON.stringify({ format: FORMAT, createdAt: Date.now(), ...m }));
+      await fsp.rename(f + '.tmp', f);
+    }
+    return String(m.id);
+  }
+
   static async prepareUser(dest) {
     const root = path.join(dest, ROOT_DIR);
     const mine = path.join(root, USERS_DIR, Store.user);
@@ -157,6 +185,7 @@ class Store {
       await fsp.rm(path.join(root, 'lock'), { force: true }).catch(() => {});
     }
     await Store.lockDown(mine);
+    await Store.ensureId(dest);
   }
 
   /** Droits NTFS : seul l'utilisateur et le système accèdent au dossier (sans effet sur exFAT/FAT32). */

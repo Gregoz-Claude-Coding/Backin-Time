@@ -107,7 +107,7 @@ Chaque utilisateur Windows a son propre dossier sur le support (`FilesTimer/util
 
 ## Reconnaissance du disque de sauvegarde
 
-Le disque est reconnu par son **numéro de série de volume** et son nom, pas par sa lettre. Si Windows lui donne une autre lettre, Backin-Time la retrouve en quelques secondes (sans PowerShell). Si un autre disque prend la lettre habituelle, il n'est jamais utilisé à la place : l'application l'indique et attend le bon disque.
+Le disque est reconnu par son **numéro de série de volume** (chaque partition a le sien) et par l'**empreinte** du dossier de sauvegarde (un identifiant unique écrit dans `store.json`, mémorisé par l'application), pas par sa lettre. Une partition clonée, un disque vide ou une autre clé portant le même numéro de série ne sont jamais pris pour le bon. Si Windows lui donne une autre lettre, Backin-Time la retrouve en quelques secondes (sans PowerShell). Si un autre disque prend la lettre habituelle, il n'est jamais utilisé à la place : l'application l'indique et attend le bon disque.
 
 ## Disque externe chiffré (BitLocker)
 
@@ -214,7 +214,7 @@ empêche une sauvegarde et une purge de tourner en même temps sur la clé. La s
 
 ## État du projet et suite
 
-Version 0.8.1. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
+Version 0.8.2. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
 restauration (fichiers et dossiers, avec gestion des conflits), assistant de configuration,
 planification, purge et conservation, décor Aurore.
 

@@ -367,3 +367,19 @@ test('utilisateurs : dossier par utilisateur, ancienne sauvegarde rattachée au 
     await sb.cleanup();
   }
 });
+
+test('empreinte du dossier de sauvegarde : un autre disque ou un clone n\'est pas pris pour le bon', async () => {
+  const sb = await sandbox();
+  try {
+    await fsp.writeFile(path.join(sb.desk, 'a.txt'), 'x');
+    await bk(sb);
+    const id = await Store.ensureId(sb.usb);
+    assert.match(id, /^[0-9a-f-]{36}$/);
+    assert.equal(await Store.ensureId(sb.usb), id); // stable
+    assert.equal(await new Store(sb.usb).probe(undefined, id), 'ok');
+    assert.equal(await new Store(sb.usb).probe(undefined, 'autre-empreinte'), 'other');
+    assert.equal(await Store.ensureId(path.join(sb.usb, 'inexistant')), ''); // pas de dossier : pas d'empreinte
+  } finally {
+    await sb.cleanup();
+  }
+});

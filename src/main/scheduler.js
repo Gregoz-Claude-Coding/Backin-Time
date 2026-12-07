@@ -42,7 +42,7 @@ class Scheduler {
   async online() {
     const c = this.config.get();
     if (!c.destPath) return false;
-    return new Store(c.destPath).isOnline(c.destDev);
+    return new Store(c.destPath).isOnline(c.destDev, c.destId);
   }
 
   /**
@@ -51,15 +51,18 @@ class Scheduler {
    */
   async relocate() {
     const c = this.config.get();
-    if (process.platform !== 'win32' || !c.destDev) return false;
+    if (process.platform !== 'win32' || !(c.destDev || c.destId)) return false;
     const sys = (process.env.SystemDrive || 'C:').toUpperCase();
     for (const L of 'DEFGHIJKLMNOPQRSTUVWXYZ') {
       const root = L + ':\\';
       if (root === c.destPath || L + ':' === sys) continue;
       try {
         const st = await fsp.stat(root, { bigint: true });
-        if (String(st.dev) === String(c.destDev)) {
-          this.config.set({ destPath: root });
+        const id = c.destId ? await Store.readId(root) : '';
+        // Le bon disque : même empreinte de dossier ; sinon même numéro de série de volume (si le dossier n'a pas d'empreinte lisible).
+        const same = c.destId ? id === c.destId : String(st.dev) === String(c.destDev);
+        if (same) {
+          this.config.set({ destPath: root, destDev: String(st.dev) });
           this.onState && this.onState({ relocated: root });
           return true;
         }
@@ -84,7 +87,7 @@ class Scheduler {
   async status() {
     const c = this.config.get();
     if (!c.destPath) return 'absent';
-    return new Store(c.destPath).probe(c.destDev);
+    return new Store(c.destPath).probe(c.destDev, c.destId);
   }
 
   async tickInner() {
@@ -94,6 +97,11 @@ class Scheduler {
     if (st !== 'ok' && st !== 'locked' && !this.running && Date.now() - (this.lastRelocate || 0) >= RELOCATE_EVERY_MS) {
       this.lastRelocate = Date.now();
       if (await this.relocate()) st = await this.status();
+    }
+    if (st === 'ok' && !c.destId) {
+      // Mémorise l'empreinte du dossier de sauvegarde dès qu'il existe.
+      const id = await Store.ensureId(c.destPath).catch(() => '');
+      if (id) this.config.set({ destId: id });
     }
     const online = st === 'ok';
     const locked = st === 'locked';
