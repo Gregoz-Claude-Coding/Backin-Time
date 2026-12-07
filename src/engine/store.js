@@ -19,12 +19,15 @@ const zlib = require('zlib');
 const { pipeline } = require('stream/promises');
 const { Transform } = require('stream');
 const os = require('os');
+const { execFile } = require('child_process');
 const { promisify } = require('util');
 
 const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
 
 const ROOT_DIR = 'FilesTimer';
+const USERS_DIR = 'utilisateurs';
+const prepared = new Set(); // « lecteur|série » déjà préparés pour l'utilisateur courant
 const FORMAT = 1;
 
 const SMALL_FILE = 1024 * 1024; // en dessous : lecture directe, sans flux
@@ -40,7 +43,7 @@ function goneError() {
 class Store {
   constructor(dest) {
     this.dest = dest;
-    this.base = path.join(dest, ROOT_DIR);
+    this.base = Store.user ? path.join(dest, ROOT_DIR, USERS_DIR, Store.user) : path.join(dest, ROOT_DIR);
     this.objectsDir = path.join(this.base, 'objects');
     this.snapsDir = path.join(this.base, 'snapshots');
     this.tmpDir = path.join(this.base, 'tmp');
@@ -63,7 +66,7 @@ class Store {
           /* fichier illisible : on le réécrit */
         } else throw e;
       }
-      await fsp.writeFile(metaFile, JSON.stringify({ format: FORMAT, createdAt: Date.now() }));
+      await fsp.writeFile(metaFile, JSON.stringify({ format: FORMAT, createdAt: Date.now(), id: crypto.randomUUID() }));
     }
     // nettoyage des restes d'une sauvegarde interrompue
     for (const f of await fsp.readdir(this.tmpDir).catch(() => [])) {
@@ -120,14 +123,82 @@ class Store {
    * illisible : typiquement un volume BitLocker verrouillé) ou 'other' (une autre clé a repris la lettre :
    * le numéro de série du volume `expectDev` ne correspond pas).
    */
-  async probe(expectDev) {
+  async probe(expectDev, expectId) {
     try {
       const st = await fsp.stat(this.dest, { bigint: true });
       if (expectDev && String(st.dev) !== String(expectDev)) return 'other';
+      // Empreinte : le dossier de sauvegarde de ce disque doit porter l'identifiant mémorisé par l'application.
+      if (expectId) {
+        const id = await Store.readId(this.dest);
+        if (id && id !== expectId) return 'other';
+      }
+      if (Store.user) {
+        const key = this.dest + '|' + st.dev;
+        if (!prepared.has(key)) {
+          try { await Store.prepareUser(this.dest); prepared.add(key); } catch { /* réessayé au prochain passage */ }
+        }
+      }
       return 'ok';
     } catch (e) {
       return e && (e.code === 'ENOENT' || e.code === 'ENOTDIR') ? 'absent' : 'locked';
     }
+  }
+
+  /**
+   * Séparation des utilisateurs Windows : chacun a son dossier `FilesTimer/utilisateurs/<nom>`.
+   * Une sauvegarde faite avant cette séparation (dossiers à plat) est rattachée au premier utilisateur
+   * qui ouvre le support, puis le dossier est protégé par des droits NTFS quand le volume les gère.
+   */
+  /** Fichier d'identité du dossier de sauvegarde de l'utilisateur courant sur ce support. */
+  static idFile(dest) {
+    return path.join(dest, ROOT_DIR, ...(Store.user ? [USERS_DIR, Store.user] : []), 'store.json');
+  }
+
+  /** Empreinte du dossier de sauvegarde ('' si le dossier n'existe pas encore). */
+  static async readId(dest) {
+    try { return String(JSON.parse(await fsp.readFile(Store.idFile(dest), 'utf8')).id || ''); } catch { return ''; }
+  }
+
+  /** Lit l'empreinte, en la créant pour une sauvegarde plus ancienne qui n'en a pas ('' si aucun dossier). */
+  static async ensureId(dest) {
+    const f = Store.idFile(dest);
+    let m;
+    try { m = JSON.parse(await fsp.readFile(f, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return ''; m = {}; }
+    if (!m.id) {
+      m.id = crypto.randomUUID();
+      await fsp.writeFile(f + '.tmp', JSON.stringify({ format: FORMAT, createdAt: Date.now(), ...m }));
+      await fsp.rename(f + '.tmp', f);
+    }
+    return String(m.id);
+  }
+
+  static async prepareUser(dest) {
+    const root = path.join(dest, ROOT_DIR);
+    const mine = path.join(root, USERS_DIR, Store.user);
+    await fsp.mkdir(mine, { recursive: true });
+    const legacy = ['objects', 'snapshots'].some((n) => fs.existsSync(path.join(root, n)));
+    if (legacy) {
+      for (const n of ['objects', 'snapshots', 'tmp', 'store.json']) {
+        const from = path.join(root, n);
+        if (fs.existsSync(from) && !fs.existsSync(path.join(mine, n))) await fsp.rename(from, path.join(mine, n));
+      }
+      await fsp.rm(path.join(root, 'lock'), { force: true }).catch(() => {});
+    }
+    await Store.lockDown(mine);
+    await Store.ensureId(dest);
+  }
+
+  /** Droits NTFS : seul l'utilisateur et le système accèdent au dossier (sans effet sur exFAT/FAT32). */
+  static async lockDown(dir) {
+    if (process.platform !== 'win32') return;
+    const marker = path.join(dir, 'acl.json');
+    if (fs.existsSync(marker)) return;
+    const who = process.env.USERNAME;
+    if (!who) return;
+    const ok = await new Promise((resolve) => {
+      execFile('icacls.exe', [dir, '/inheritance:r', '/grant:r', `${process.env.USERDOMAIN ? process.env.USERDOMAIN + '\\' : ''}${who}:(OI)(CI)F`, '*S-1-5-18:(OI)(CI)F', '/C', '/Q'], { windowsHide: true, timeout: 120000 }, (err) => resolve(!err));
+    });
+    await fsp.writeFile(marker, JSON.stringify({ ntfs: ok, time: Date.now() })).catch(() => {});
   }
 
   /** Le support est-il présent et lisible ? */
@@ -268,4 +339,6 @@ class Store {
   }
 }
 
-module.exports = { Store, ROOT_DIR, FORMAT, goneError };
+Store.user = null; // nom de l'utilisateur Windows (défini par l'application) ; null = dossier à plat
+
+module.exports = { Store, USERS_DIR, ROOT_DIR, FORMAT, goneError };

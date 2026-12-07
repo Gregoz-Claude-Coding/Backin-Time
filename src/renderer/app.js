@@ -227,7 +227,7 @@
       side.push(h('button', { type: 'button', class: src.id === S.root ? 'on' : '', onclick: () => { S.root = src.id; S.path = ''; clearSel(true); reloadFront(); } }, src.label));
     }
     side.push(h('div', { class: 'h' }, 'Support'));
-    side.push(h('div', { class: 'usb' }, S.cfg.destPath ? `Lecteur ${S.cfg.destPath.slice(0, 2)}` : '—'));
+    side.push(h('div', { class: 'usb' }, S.cfg.destPath ? `${S.cfg.destLabel ? '« ' + S.cfg.destLabel + ' » ' : 'Lecteur '}(${S.cfg.destPath.slice(0, 2)})${S.user ? ' · ' + S.user : ''}` : '—'));
     w.side.replaceChildren(...side);
     // boutons selon contexte
     const live = w.idx === 0;
@@ -262,7 +262,10 @@
     if (!list.length) {
       w.grid.replaceChildren();
       w.files.querySelector('.empty')?.remove();
-      w.files.append(h('div', { class: 'empty' }, w.entries.length ? 'Aucun résultat.' : live ? 'Ce dossier est vide.' : 'Ce dossier est vide, ou n’existait pas à cette date.'));
+      const binEmpty = S.root === 'corbeille' && !w.entries.length;
+      w.files.append(h('div', { class: 'empty' }, binEmpty
+        ? 'La corbeille était vide à cette date. Fichier supprimé puis corbeille vidée ? Remontez encore dans le temps (molette ou flèches) : il réapparaîtra dans son dossier d’origine (Bureau, Documents…) tant qu’il existait lors d’une sauvegarde.'
+        : w.entries.length ? 'Aucun résultat.' : live ? 'Ce dossier est vide.' : 'Ce dossier est vide, ou n’existait pas à cette date.'));
     } else {
       w.files.querySelector('.empty')?.remove();
       w.grid.replaceChildren(
@@ -418,6 +421,7 @@
     const snap = snapAt(S.pos);
     const items = [...S.sel.values()].map((e) => ({ root: S.root, rel: e.rel }));
     let target = { mode: 'original' };
+    if (S.root === 'corbeille' && mode !== 'dir') toast('Les éléments seront remis à leur emplacement d’origine.');
     if (S.root === 'extras') { mode = 'dir'; toast('Choisissez un dossier : vous y retrouverez vos favoris à réimporter.'); }
     if (mode === 'dir') {
       const dir = await api.pickFolder({ title: 'Restaurer vers…' });
@@ -572,6 +576,10 @@
     if (cfg.autoReclaim === undefined) cfg.autoReclaim = true;
     cfg.wheelSens = Number(cfg.wheelSens) || 7;
     cfg.sounds = cfg.sounds !== false;
+    // Une autre clé a pris la lettre du disque de sauvegarde : on ne la présélectionne surtout pas.
+    const foreign = !!st.foreign;
+    const oldPath = cfg.destPath;
+    if (foreign) cfg.destPath = '';
     let drives = [];
     let loadingDrives = true;
     let showAll = false;
@@ -591,8 +599,8 @@
         h('div', { class: 'row', role: 'button', tabindex: 0, onclick: () => openUnlock(d, async (u) => { drives = await api.listDrives(); cfg.destPath = u.path; draw(); }) },
           h('b', {}, `🔒 Lecteur ${d.letter}`), h('span', { class: 'p' }, `${d.label} · chiffré (BitLocker), verrouillé`), h('small', {}, 'Cliquez pour le déverrouiller')) :
         h('div', { class: 'row' + (cfg.destPath === d.path ? ' on' : ''), role: 'radio', tabindex: 0, 'aria-checked': String(cfg.destPath === d.path), onclick: () => pick(d), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(d); } } },
-          h('b', {}, `Lecteur ${d.letter}`), h('span', { class: 'p' }, `${d.label}${d.fs ? ' · ' + d.fs : ''}${d.external ? '' : ' · disque interne ?'}`), h('small', {}, d.size ? `${fmtSize(d.free)} libres sur ${fmtSize(d.size)}` : '')));
-      const missing = cfg.destPath && !drives.some((d) => d.path === cfg.destPath);
+          h('b', {}, `Lecteur ${d.letter}`), h('span', { class: 'p' }, d.quick ? 'détails en cours de lecture…' : `${d.label}${d.fs ? ' · ' + d.fs : ''}${d.external ? '' : ' · disque interne ?'}`), h('small', {}, d.size ? `${fmtSize(d.free)} libres sur ${fmtSize(d.size)}` : '')));
+      const missing = foreign || (cfg.destPath && !drives.some((d) => d.path === cfg.destPath));
       const loading = h('div', { class: 'p', style: 'font-size:12.5px;color:#555;margin-bottom:6px' }, 'Recherche des lecteurs…', h('div', { class: 'prog indet' }, h('i')));
       const noDrive = h('div', { class: 'warn', role: 'alert' }, h('b', {}, 'Aucune clé USB ni disque externe détecté. '), 'La sauvegarde est impossible sans support externe : branchez-en un, il apparaîtra ici automatiquement.',
         h('div', { style: 'margin-top:6px;font-size:11.5px;color:#6b5200' }, 'Détail technique : ' + (diag || '…')));
@@ -600,9 +608,10 @@
       const srcRows = cfg.sources.map((s) =>
         h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: s.enabled !== false, onchange: (e) => { s.enabled = e.target.checked; } }), h('span', {}, `${s.label} `), h('span', { class: 'p', style: 'color:#777;font-size:11.5px' }, s.path)));
       const prog = h('div', { id: 'setup-prog', hidden: true }, h('div', { class: 'prog' }, h('i')), h('div', { id: 'setup-prog-t', style: 'font-size:12.5px;color:#555' }, ''));
-      const save = h('button', { type: 'button', class: 'btn primary', disabled: loadingDrives || !drives.some((d) => d.path === cfg.destPath && !d.locked) || !cfg.sources.some((s) => s.enabled !== false), onclick: async () => {
+      const save = h('button', { type: 'button', class: 'btn primary', disabled: !cfg.destPath || !drives.some((d) => d.path === cfg.destPath && !d.locked) || !cfg.sources.some((s) => s.enabled !== false), onclick: async () => {
         save.disabled = true;
-        const saved = await api.saveConfig({ destPath: cfg.destPath, sources: cfg.sources, intervalMin: cfg.intervalMin, autoBackup: cfg.autoBackup, launchAtLogin: cfg.launchAtLogin, retention: cfg.retention, autoReclaim: cfg.autoReclaim, wheelSens: cfg.wheelSens, sounds: cfg.sounds });
+        const chosen = drives.find((d) => d.path === cfg.destPath);
+        const saved = await api.saveConfig({ destPath: cfg.destPath, destLabel: chosen && chosen.label ? chosen.label : (cfg.destLabel || ''), sources: cfg.sources, intervalMin: cfg.intervalMin, autoBackup: cfg.autoBackup, launchAtLogin: cfg.launchAtLogin, retention: cfg.retention, autoReclaim: cfg.autoReclaim, wheelSens: cfg.wheelSens, sounds: cfg.sounds });
         if (saved && saved.error) { toast(saved.error, true); save.disabled = false; return; }
         S.cfg = (await api.getState()).config;
         if (!S.rootOk()) S.root = enabledSources()[0].id;
@@ -629,9 +638,10 @@
             h('p', {}, 'Backin-Time copie vos dossiers personnels sur un support externe et conserve chaque version : vous pourrez revenir dans le temps et récupérer ce qui a été supprimé ou déplacé.'),
             h('h3', {}, '1. Sur quel lecteur sauvegarder ?'),
             h('p', { style: 'font-size:12.5px;color:#666;margin:0 0 6px' }, 'Choisissez la lettre du lecteur externe (clé USB ou disque externe). Le disque de l’ordinateur n’est pas proposé : une sauvegarde au même endroit que les fichiers ne protège de rien.'),
-            ...(loadingDrives ? [loading] : shown.length ? driveRows : [noDrive]),
+            ...(loadingDrives ? [loading] : []),
+            ...(shown.length ? driveRows : loadingDrives ? [] : [noDrive]),
             more,
-            !loadingDrives && missing && shown.length ? h('div', { class: 'warn' }, `Le lecteur ${cfg.destPath.slice(0, 2)} n’est pas branché. Choisissez un des lecteurs ci-dessus.`) : null,
+            !loadingDrives && missing && shown.length ? h('div', { class: 'warn' }, `Votre disque de sauvegarde${cfg.destLabel ? ' « ' + cfg.destLabel + ' »' : ''} n’est pas branché${foreign ? ` (la lettre ${oldPath.slice(0, 2)} est maintenant utilisée par un autre disque)` : ''}. Rebranchez-le : il est reconnu par son identité, quelle que soit sa lettre. Ou choisissez un des lecteurs ci-dessus.`) : null,
             h('h3', {}, '2. Quoi sauvegarder ?'),
             ...srcRows,
             h('button', { type: 'button', class: 'btn', onclick: async () => { const p = await api.pickFolder({ title: 'Ajouter un dossier à sauvegarder' }); if (p) { const base = p.split(/[\\/]/).filter(Boolean).pop() || 'Dossier'; cfg.sources.push({ id: 'custom' + Date.now().toString(36), label: base, path: p, enabled: true }); draw(); } } }, 'Ajouter un dossier…'),
@@ -666,11 +676,19 @@
       );
     };
     const sig = (l) => l.map((d) => d.path + (d.locked ? 'L' : '') + (d.external ? 'E' : '')).join('|');
-    const autoPick = () => { const ok = drives.filter((d) => !d.locked && d.external); if (!ok.some((d) => d.path === cfg.destPath) && ok.length === 1) cfg.destPath = ok[0].path; };
-    draw(); // la fenêtre s'affiche tout de suite ; la détection des lecteurs (PowerShell) arrive ensuite
+    const autoPick = () => { if (foreign) return; const ok = drives.filter((d) => !d.locked && d.external); if (!ok.some((d) => d.path === cfg.destPath) && ok.length === 1) cfg.destPath = ok[0].path; };
+    draw(); // la fenêtre s'affiche tout de suite ; les lettres de lecteur (instantané) puis les détails (PowerShell) arrivent ensuite
+    api.listDrivesQuick().then((q) => {
+      if (!loadingDrives || !$('#setup-dlg')) return;
+      // Le lecteur déjà configuré est reconnu tout de suite, sans attendre PowerShell.
+      drives = q.map((d) => (d.path === cfg.destPath && S.driveInfo ? { ...S.driveInfo, quick: false } : d));
+      autoPick();
+      const top = $('#setup-dlg').scrollTop; draw(); if ($('#setup-dlg')) $('#setup-dlg').scrollTop = top;
+    }).catch(() => {});
     api.listDrives().then(async (d) => {
-      drives = d;
+      drives = d.length ? d : drives; // détection détaillée en échec : on garde la liste instantanée
       loadingDrives = false;
+      S.driveInfo = drives.find((x) => x.path === cfg.destPath) || S.driveInfo;
       diag = await api.driveDiag().catch(() => '');
       autoPick();
       if (!drives.some((x) => x.external) && drives.length) showAll = false;
@@ -690,6 +708,8 @@
       const prog = $('#setup-prog');
       if (prog && !prog.hidden) return;
       if (loadingDrives) return;
+      const q = await api.listDrivesQuick().catch(() => null);
+      if (q && q.map((d) => d.path).join('|') === drives.map((d) => d.path).join('|')) return; // rien n'a changé : pas de PowerShell
       const next = await api.listDrives();
       if (sig(next) === sig(drives)) return;
       const top = dlg.scrollTop;
@@ -879,7 +899,7 @@
   async function boot() {
     fit();
     const st = await api.getState();
-    S.cfg = st.config;
+    S.cfg = st.config; S.user = st.user;
     S.online = st.online;
     S.locked = !!st.locked;
     S.running = st.running;

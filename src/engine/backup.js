@@ -143,7 +143,8 @@ async function backupLocked({ store, sources, excludes, onProgress, now, concurr
     if (prevEntries[key]) entries[key] = prevEntries[key];
   };
   let gone = false;
-  const stillThere = () => fsp.stat(store.dest).then(() => true, () => false);
+  // Le dossier de sauvegarde lui-même doit exister : sous Windows, un retrait brutal peut laisser la racine du lecteur visible.
+  const stillThere = () => fsp.stat(store.tmpDir).then(() => true, () => false);
   await pool(found, Math.max(1, concurrency), async ({ key, abs, busy }) => {
     if (gone) return;
     try {

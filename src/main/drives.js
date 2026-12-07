@@ -12,13 +12,13 @@ let lastDiag = '';
 const PS_FULL = [
   "$sys=$env:SystemDrive; $usb=@();",
   "try { Get-CimInstance Win32_DiskDrive | Where-Object { $_.InterfaceType -eq 'USB' -or $_.PNPDeviceID -like 'USBSTOR*' -or $_.PNPDeviceID -like 'USB\\*' -or $_.MediaType -like 'Removable*' } | ForEach-Object {",
-  "  foreach ($p in @(Get-CimAssociatedInstance -InputObject $_ -ResultClassName Win32_DiskPartition)) { foreach ($l in @(Get-CimAssociatedInstance -InputObject $p -ResultClassName Win32_LogicalDisk)) { $usb += $l.DeviceID } } } } catch {}",
-  "$sh=$null; try { $sh = New-Object -ComObject Shell.Application } catch {}",
+  "  foreach ($p in @(Get-CimAssociatedInstance -InputObject $_ -ResultClassName Win32_DiskPartition)) { foreach ($l in @(Get-CimAssociatedInstance -InputObject $p -ResultClassName Win32_LogicalDisk)) { $usb += $l.DeviceID } } } } catch {};",
+  "$sh=$null; try { $sh = New-Object -ComObject Shell.Application } catch {};",
   "$r=@(Get-CimInstance Win32_LogicalDisk | Where-Object { $_.DeviceID -ne $sys -and ($_.DriveType -eq 2 -or $_.DriveType -eq 3) } | ForEach-Object {",
   "  $bl=$null; try { if ($sh) { $bl = $sh.NameSpace($_.DeviceID + '\\').Self.ExtendedProperty('System.Volume.BitLockerProtection') } } catch {}",
-  "  [pscustomobject]@{ DeviceID=$_.DeviceID; DriveType=$_.DriveType; VolumeName=$_.VolumeName; Size=$_.Size; FreeSpace=$_.FreeSpace; FileSystem=$_.FileSystem; BitLocker=$bl; External=(($_.DriveType -eq 2) -or ($usb -contains $_.DeviceID)) } })",
+  "  [pscustomobject]@{ DeviceID=$_.DeviceID; DriveType=$_.DriveType; VolumeName=$_.VolumeName; Size=$_.Size; FreeSpace=$_.FreeSpace; FileSystem=$_.FileSystem; BitLocker=$bl; External=(($_.DriveType -eq 2) -or ($usb -contains $_.DeviceID)) } });",
   "ConvertTo-Json -Compress -InputObject $r",
-].join(' ');
+].join('\n');
 
 // Repli minimal si le script complet échoue sur ce système.
 const PS_SIMPLE =
@@ -27,7 +27,9 @@ const PS_SIMPLE =
 
 function run(ps) {
   return new Promise((resolve) => {
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps], { timeout: 20000, windowsHide: true, maxBuffer: 1 << 20 }, (err, out, errOut) => {
+    // -EncodedCommand (UTF-16LE en base64) : aucun souci de guillemets ni de retours à la ligne.
+    const enc = Buffer.from(ps, 'utf16le').toString('base64');
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc], { timeout: 20000, windowsHide: true, maxBuffer: 1 << 20 }, (err, out, errOut) => {
       resolve({ err, out: out || '', errOut: errOut || '' });
     });
   });
@@ -49,7 +51,8 @@ function parse(out) {
     letter: d.DeviceID,
     label: d.VolumeName || (d.DriveType === 2 ? 'Clé USB' : 'Disque'),
     removable: d.DriveType === 2,
-    external: d.External === undefined ? d.DriveType === 2 : !!d.External,
+    // Détail inconnu (script de repli) : on propose le lecteur, certaines clés USB se déclarent « disque fixe ».
+    external: d.External === undefined ? true : !!d.External,
     size: Number(d.Size) || 0,
     free: Number(d.FreeSpace) || 0,
     fs: d.FileSystem || '',
@@ -75,6 +78,29 @@ async function query() {
   return list || [];
 }
 
+/**
+ * Lecteurs présents, sans PowerShell : instantané (quelques ms). Seule la lettre est connue ;
+ * un volume présent mais illisible est signalé « verrouillé » (BitLocker).
+ */
+async function quickDrives() {
+  if (process.platform !== 'win32') return [];
+  const fsp = require('fs').promises;
+  const sys = String(process.env.SystemDrive || 'C:').toUpperCase();
+  const probe = (L) => new Promise((resolve) => {
+    const t = setTimeout(() => resolve(null), 800);
+    fsp.stat(L + ':\\').then(() => { clearTimeout(t); resolve({ ok: true }); }, (e) => {
+      clearTimeout(t);
+      resolve(e && (e.code === 'ENOENT' || e.code === 'ENOTDIR') ? null : { ok: false });
+    });
+  });
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').filter((L) => L + ':' !== sys && L !== 'A' && L !== 'B');
+  const res = await Promise.all(letters.map(probe));
+  return letters.map((L, i) => (res[i] ? {
+    path: L + ':\\', letter: L + ':', label: '', removable: false, external: true, size: 0, free: 0, fs: '',
+    locked: !res[i].ok, bitlocker: res[i].ok ? false : null, quick: true,
+  } : null)).filter(Boolean);
+}
+
 /** Liste les lecteurs ; les appels simultanés partagent la même requête (évite d'empiler des processus PowerShell). */
 function listDrives() {
   if (process.platform !== 'win32') return Promise.resolve([]);
@@ -85,4 +111,4 @@ function listDrives() {
 /** Description technique de la dernière détection (pour aider au dépannage). */
 const driveDiag = () => lastDiag || 'Aucune détection effectuée.';
 
-module.exports = { listDrives, listRemovableDrives: listDrives, driveDiag };
+module.exports = { quickDrives, listDrives, listRemovableDrives: listDrives, driveDiag };

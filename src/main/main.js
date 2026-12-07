@@ -5,10 +5,11 @@ const path = require('path');
 const os = require('os');
 const { Config } = require('./config');
 const { Scheduler } = require('./scheduler');
-const { listRemovableDrives, driveDiag } = require('./drives');
+const { listRemovableDrives, quickDrives, driveDiag } = require('./drives');
 const engine = require('../engine');
 const { Skins } = require('./skins');
 const { EXTRAS_ID, EXTRAS_LABEL, stageExtras } = require('./extras');
+const { BIN_ID, BIN_LABEL, stageRecycleBin } = require('./recyclebin');
 
 const ICONS = path.join(__dirname, '..', '..', 'assets', 'icons');
 const ICON = path.join(ICONS, 'app.png');
@@ -44,9 +45,16 @@ function send(msg) {
 }
 
 const extrasDir = () => path.join(app.getPath('userData'), 'staging');
+const binDir = () => path.join(app.getPath('userData'), 'staging-corbeille');
 /** Ajoute (une fois) la source « Favoris et accès rapide » aux configurations existantes. */
 function ensureExtras(c) {
   if (!c.sources.some((s) => s.id === EXTRAS_ID)) c.sources.push({ id: EXTRAS_ID, label: EXTRAS_LABEL, path: extrasDir(), enabled: true });
+  return c;
+}
+
+/** Ajoute (une fois) la source « Corbeille » aux configurations existantes. */
+function ensureBin(c) {
+  if (!c.sources.some((s) => s.id === BIN_ID)) c.sources.push({ id: BIN_ID, label: BIN_LABEL, path: binDir(), enabled: true });
   return c;
 }
 
@@ -65,6 +73,7 @@ function defaultSources() {
     mk('pictures', 'Images', 'pictures'),
     mk('videos', 'Vidéos', 'videos'),
     mk('music', 'Musique', 'music'),
+    { id: BIN_ID, label: BIN_LABEL, path: binDir(), enabled: true },
     { id: EXTRAS_ID, label: EXTRAS_LABEL, path: extrasDir(), enabled: true },
   ].filter(Boolean);
 }
@@ -243,20 +252,23 @@ function registerIpc() {
   ipcMain.handle('state:get', async () => {
     const c = config.get();
     if (!c.sources.length) c.sources = defaultSources();
-    else if (!c.extrasAsked) Object.assign(c, config.set({ sources: ensureExtras(c).sources, extrasAsked: true }));
-    const status = c.destPath ? await getStore().probe(c.destDev) : 'absent';
+    else if (!c.extrasAsked || !c.binAsked) Object.assign(c, config.set({ sources: ensureBin(c.extrasAsked ? c : ensureExtras(c)).sources, extrasAsked: true, binAsked: true }));
+    const status = c.destPath ? await getStore().probe(c.destDev, c.destId) : 'absent';
     const online = status === 'ok';
     return {
       config: c,
       locked: status === 'locked',
       configured: config.isConfigured(),
       online,
+      foreign: status === 'other',
       running: scheduler.running,
       version: app.getVersion(),
+      user: engine.Store.user,
       platform: process.platform,
     };
   });
 
+  ipcMain.handle('drives:quick', () => quickDrives());
   ipcMain.handle('drives:list', () => listRemovableDrives());
   ipcMain.handle('drives:diag', () => driveDiag());
 
@@ -298,10 +310,10 @@ function registerIpc() {
     return r.canceled ? null : r.filePaths[0];
   });
 
-  ipcMain.handle('config:save', (_e, patch) => {
+  ipcMain.handle('config:save', async (_e, patch) => {
     const allowed = {};
-    for (const k of ['destPath', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens', 'skinDim', 'sounds']) if (k in patch) allowed[k] = patch[k];
-    if (Array.isArray(allowed.sources)) allowed.sources = allowed.sources.map((x) => (x && x.id === EXTRAS_ID ? { ...x, path: extrasDir() } : x));
+    for (const k of ['destPath', 'destLabel', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens', 'skinDim', 'sounds']) if (k in patch) allowed[k] = patch[k];
+    if (Array.isArray(allowed.sources)) allowed.sources = allowed.sources.map((x) => (x && x.id === EXTRAS_ID ? { ...x, path: extrasDir() } : x && x.id === BIN_ID ? { ...x, path: binDir() } : x));
     if ('destPath' in allowed) {
       const m = /^([a-zA-Z]):/.exec(String(allowed.destPath || ''));
       if (process.platform === 'win32') {
@@ -311,6 +323,8 @@ function registerIpc() {
       allowed.destPath = m ? m[1].toUpperCase() + ':\\' : String(allowed.destPath || '');
       try { allowed.destDev = String(fs.statSync(allowed.destPath, { bigint: true }).dev); } catch (e) { return { error: e && e.code === 'ENOENT' ? 'Ce lecteur est introuvable. Branchez la clé USB puis réessayez.' : 'Ce lecteur est verrouillé ou illisible (BitLocker ?). Déverrouillez-le dans Windows puis réessayez.' }; }
     }
+    // Nouveau disque choisi : on adopte l'empreinte de son dossier de sauvegarde s'il en a un (sinon elle sera apprise à la première sauvegarde).
+    if ('destPath' in allowed) allowed.destId = await engine.Store.ensureId(allowed.destPath).catch(() => '');
     const c = config.set(allowed);
     store = null;
     if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!c.launchAtLogin, args: ['--hidden'] });
@@ -327,7 +341,7 @@ function registerIpc() {
 
   ipcMain.handle('snaps:list', async () => {
     if (!config.isConfigured()) return { online: false, snapshots: [] };
-    const status = await getStore().probe(config.get().destDev);
+    const status = await getStore().probe(config.get().destDev, config.get().destId);
     if (status !== 'ok') return { online: false, locked: status === 'locked', snapshots: [] };
     return { online: true, snapshots: await getStore().listSnapshots() };
   });
@@ -390,7 +404,7 @@ function registerIpc() {
   // Aperçu : ne supprime rien, annonce ce qui serait supprimé et la place libérée.
   ipcMain.handle('purge:preview', async (_e, policy) => {
     try {
-      if (!config.isConfigured() || !(await getStore().isOnline(config.get().destDev))) return { error: 'Le support de sauvegarde est introuvable. Branchez la clé USB.' };
+      if (!config.isConfigured() || !(await getStore().isOnline(config.get().destDev, config.get().destId))) return { error: 'Le support de sauvegarde est introuvable. Branchez la clé USB.' };
       return await engine.purge({ dest: config.get().destPath, policy: policyOf(policy || config.get().retention), dryRun: true });
     } catch (e) {
       return { error: e.message };
@@ -453,6 +467,8 @@ function registerIpc() {
 
 // Le dossier de données garde son ancien nom (« FilesTimer ») : la configuration existante est conservée malgré le changement de nom.
 app.setPath('userData', path.join(app.getPath('appData'), 'FilesTimer'));
+// Chaque utilisateur Windows a son propre dossier de sauvegarde sur le support.
+engine.Store.user = String(require('os').userInfo().username || 'utilisateur').replace(/[^\w.\- ]/g, '_').slice(0, 64) || 'utilisateur';
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 else {
@@ -463,7 +479,11 @@ else {
     skins = new Skins(app.getPath('userData'), config);
     scheduler = new Scheduler({
       config,
-      prepare: async () => { const x = config.get().sources.find((q) => q.id === EXTRAS_ID); if (x && x.enabled !== false) await stageExtras(x.path); },
+      prepare: async () => {
+        const on = (id) => config.get().sources.find((q) => q.id === id && q.enabled !== false);
+        if (on(EXTRAS_ID)) await stageExtras(on(EXTRAS_ID).path);
+        if (on(BIN_ID)) await stageRecycleBin(on(BIN_ID).path);
+      },
       onProgress: (p) => send({ type: 'progress', ...p }),
       onDone: (r) => send({ type: 'backup-done', ...r }),
       onState: (s) => {

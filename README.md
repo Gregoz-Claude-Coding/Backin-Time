@@ -49,7 +49,7 @@ test/          tests du moteur
 ### Format sur la clé USB
 
 ```
-<clé>/FilesTimer/
+<clé>/FilesTimer/utilisateurs/<nom Windows>/
   objects/ab/ab12…        contenu de chaque fichier, nommé par son SHA-256 (jamais stocké deux fois)
   snapshots/<date>.json.gz  manifeste complet d'un instantané (arborescence + empreintes)
   snapshots/<date>.meta.json  résumé léger
@@ -86,6 +86,14 @@ sont proposés ; le disque système est refusé. Sans support externe branché, 
 clairement et la sauvegarde comme la restauration sont impossibles. Le numéro de série du volume est
 mémorisé : une autre clé qui reprendrait la même lettre n'est pas utilisée par erreur.
 
+## Plusieurs utilisateurs sur le même poste
+
+Chaque utilisateur Windows a son propre dossier sur le support (`FilesTimer/utilisateurs/<nom>`) : ses sauvegardes, sa purge et son verrou, sans rien partager avec les autres. Deux sessions ouvertes en même temps ne se gênent pas, et un utilisateur ne voit pas les sauvegardes d'un autre dans l'application.
+
+- Une sauvegarde faite avant cette séparation est rattachée au **premier utilisateur qui ouvre le support** après la mise à jour.
+- Sur un support **NTFS**, le dossier de l'utilisateur est protégé par des droits Windows : seuls cet utilisateur et le système y accèdent. Sur **exFAT/FAT32**, Windows ne gère pas de droits : la séparation est alors organisationnelle seulement.
+- Les droits NTFS ne protègent ni contre un administrateur du poste, ni contre quelqu'un qui branche le support sur un autre ordinateur. Pour une vraie confidentialité, chiffrez le support (BitLocker To Go) ; un chiffrement propre à chaque utilisateur pourra être ajouté.
+
 ## Branchement et débranchement à chaud
 
 - Clé branchée **après** le lancement : détectée en moins de 5 s, la sauvegarde démarre après 3 s
@@ -97,6 +105,10 @@ mémorisé : une autre clé qui reprendrait la même lettre n'est pas utilisée 
   et les objets tronqués sont détectés (vérification de taille) puis réécrits. La sauvegarde reprend
   d'elle-même au rebranchement.
 
+## Reconnaissance du disque de sauvegarde
+
+Le disque est reconnu par son **numéro de série de volume** (chaque partition a le sien) et par l'**empreinte** du dossier de sauvegarde (un identifiant unique écrit dans `store.json`, mémorisé par l'application), pas par sa lettre. Une partition clonée, un disque vide ou une autre clé portant le même numéro de série ne sont jamais pris pour le bon. Si Windows lui donne une autre lettre, Backin-Time la retrouve en quelques secondes (sans PowerShell). Si un autre disque prend la lettre habituelle, il n'est jamais utilisé à la place : l'application l'indique et attend le bon disque.
+
 ## Disque externe chiffré (BitLocker)
 
 Un disque BitLocker verrouillé est repéré (🔒) dans la liste des lecteurs. Un clic ouvre une fenêtre
@@ -107,6 +119,12 @@ Windows : Backin-Time ne le voit ni ne l'enregistre. Si le disque de sauvegarde 
 rebranché verrouillé, la fenêtre principale l'indique avec un bouton « Déverrouiller… » et une
 notification unique invite à agir ; la sauvegarde reprend dès que le disque est ouvert.
 Les autres chiffrements (VeraCrypt…) ne sont pas détectés : le disque doit être monté avant d'être choisi.
+
+## Corbeille
+
+Une source « Corbeille » apparaît dans la liste des dossiers : à chaque sauvegarde, le contenu de la corbeille Windows est conservé, classé par emplacement d'origine. Pour récupérer un fichier supprimé par erreur, ouvrez « Corbeille », choisissez-le et cliquez sur **Restaurer** : il revient à l'endroit d'où il a été supprimé.
+
+Si la corbeille a été vidée, remontez simplement plus loin dans le temps : soit une sauvegarde plus ancienne contient encore la corbeille avec le fichier, soit le fichier est visible dans son dossier d'origine (Bureau, Documents…) à une date antérieure à sa suppression. Pour garder la sauvegarde légère, les éléments de la corbeille sont reliés (liens physiques) sans copie quand c'est possible ; sinon la copie est plafonnée à 1 Go par sauvegarde.
 
 ## Favoris des navigateurs et accès rapide
 
@@ -196,7 +214,7 @@ empêche une sauvegarde et une purge de tourner en même temps sur la clé. La s
 
 ## État du projet et suite
 
-Version 0.6.0. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
+Version 0.8.2. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
 restauration (fichiers et dossiers, avec gestion des conflits), assistant de configuration,
 planification, purge et conservation, décor Aurore.
 
