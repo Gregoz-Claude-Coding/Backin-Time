@@ -116,17 +116,23 @@ class Store {
   }
 
   /**
-   * Le support est-il présent ? Si `expectDev` est fourni (numéro de série du volume),
-   * une autre clé qui aurait récupéré la même lettre n'est pas prise pour la bonne.
+   * État du support : 'ok' (accessible), 'absent' (lettre inexistante), 'locked' (lettre présente mais
+   * illisible : typiquement un volume BitLocker verrouillé) ou 'other' (une autre clé a repris la lettre :
+   * le numéro de série du volume `expectDev` ne correspond pas).
    */
-  async isOnline(expectDev) {
+  async probe(expectDev) {
     try {
       const st = await fsp.stat(this.dest, { bigint: true });
-      if (expectDev && String(st.dev) !== String(expectDev)) return false;
-      return true;
-    } catch {
-      return false;
+      if (expectDev && String(st.dev) !== String(expectDev)) return 'other';
+      return 'ok';
+    } catch (e) {
+      return e && (e.code === 'ENOENT' || e.code === 'ENOTDIR') ? 'absent' : 'locked';
     }
+  }
+
+  /** Le support est-il présent et lisible ? */
+  async isOnline(expectDev) {
+    return (await this.probe(expectDev)) === 'ok';
   }
 
   objectPath(hash) {

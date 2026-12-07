@@ -169,9 +169,13 @@ function setRunning(on) {
   }
 }
 
-function toast(title, body) {
+function toast(title, body, onClick) {
   try {
-    if (Notification.isSupported()) new Notification({ title, body, icon: ICON, silent: true }).show();
+    if (Notification.isSupported()) {
+      const n = new Notification({ title, body, icon: ICON, silent: true });
+      if (onClick) n.on('click', onClick);
+      n.show();
+    }
   } catch {
     /* notifications indisponibles : sans importance */
   }
@@ -230,9 +234,11 @@ function registerIpc() {
   ipcMain.handle('state:get', async () => {
     const c = config.get();
     if (!c.sources.length) c.sources = defaultSources();
-    const online = c.destPath ? await getStore().isOnline(config.get().destDev) : false;
+    const status = c.destPath ? await getStore().probe(c.destDev) : 'absent';
+    const online = status === 'ok';
     return {
       config: c,
+      locked: status === 'locked',
       configured: config.isConfigured(),
       online,
       running: scheduler.running,
@@ -242,6 +248,36 @@ function registerIpc() {
   });
 
   ipcMain.handle('drives:list', () => listRemovableDrives());
+
+  // Déverrouillage BitLocker : on ouvre l'invite de Windows. Le code PIN, le mot de passe ou la clé de
+  // récupération sont saisis dans Windows uniquement : FilesTimer ne les voit ni ne les enregistre.
+  ipcMain.handle('drive:unlock', (_e, letter) => {
+    const m = /^([a-zA-Z]):?\\?$/.exec(String(letter || ''));
+    if (!m || process.platform !== 'win32') return { error: 'Lecteur invalide' };
+    const L = m[1].toUpperCase() + ':';
+    const exe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'bdeunlock.exe');
+    return new Promise((resolve) => {
+      let done = false;
+      const fallback = () => {
+        if (done) return;
+        done = true;
+        // Ouvrir le lecteur dans l'Explorateur déclenche aussi l'invite de déverrouillage.
+        shell.openPath(L + '\\').then(() => resolve({ ok: true }));
+      };
+      try {
+        const cp = require('child_process').spawn(exe, [L], { detached: true, stdio: 'ignore' });
+        cp.on('error', fallback);
+        cp.on('spawn', () => {
+          if (done) return;
+          done = true;
+          cp.unref();
+          resolve({ ok: true });
+        });
+      } catch {
+        fallback();
+      }
+    });
+  });
 
   ipcMain.handle('dialog:pickFolder', async (_e, opts = {}) => {
     const r = await dialog.showOpenDialog(win, {
@@ -261,7 +297,7 @@ function registerIpc() {
         if ((process.env.SystemDrive || 'C:').toUpperCase() === m[1].toUpperCase() + ':') return { error: 'Le disque système ne peut pas servir de support de sauvegarde : branchez une clé USB ou un disque externe.' };
       }
       allowed.destPath = m ? m[1].toUpperCase() + ':\\' : String(allowed.destPath || '');
-      try { allowed.destDev = String(fs.statSync(allowed.destPath, { bigint: true }).dev); } catch { return { error: 'Ce lecteur est introuvable. Branchez la clé USB puis réessayez.' }; }
+      try { allowed.destDev = String(fs.statSync(allowed.destPath, { bigint: true }).dev); } catch (e) { return { error: e && e.code === 'ENOENT' ? 'Ce lecteur est introuvable. Branchez la clé USB puis réessayez.' : 'Ce lecteur est verrouillé ou illisible (BitLocker ?). Déverrouillez-le dans Windows puis réessayez.' }; }
     }
     const c = config.set(allowed);
     store = null;
@@ -278,7 +314,9 @@ function registerIpc() {
   });
 
   ipcMain.handle('snaps:list', async () => {
-    if (!config.isConfigured() || !(await getStore().isOnline(config.get().destDev))) return { online: false, snapshots: [] };
+    if (!config.isConfigured()) return { online: false, snapshots: [] };
+    const status = await getStore().probe(config.get().destDev);
+    if (status !== 'ok') return { online: false, locked: status === 'locked', snapshots: [] };
     return { online: true, snapshots: await getStore().listSnapshots() };
   });
 
@@ -415,6 +453,9 @@ else {
       onDone: (r) => send({ type: 'backup-done', ...r }),
       onState: (s) => {
         if ('online' in s) trayState.online = !!s.online;
+        // Disque de sauvegarde chiffré et verrouillé : une action de l'utilisateur est indispensable.
+        if (s.locked === true && !trayState.locked) toast('FilesTimer', 'Le disque de sauvegarde est verrouillé (BitLocker). Cliquez ici pour le déverrouiller.', showWindow);
+        if ('locked' in s) trayState.locked = !!s.locked;
         if ('running' in s) setRunning(!!s.running);
         updateTray();
         send({ type: 'state', ...s });

@@ -79,17 +79,27 @@ class Scheduler {
     }
   }
 
+  /** 'ok' | 'absent' | 'locked' | 'other' (voir Store.probe) */
+  async status() {
+    const c = this.config.get();
+    if (!c.destPath) return 'absent';
+    return new Store(c.destPath).probe(c.destDev);
+  }
+
   async tickInner() {
     const c = this.config.get();
     if (!this.config.isConfigured()) return;
-    let online = await this.online();
-    if (!online && !this.running && Date.now() - (this.lastRelocate || 0) >= RELOCATE_EVERY_MS) {
+    let st = await this.status();
+    if (st !== 'ok' && st !== 'locked' && !this.running && Date.now() - (this.lastRelocate || 0) >= RELOCATE_EVERY_MS) {
       this.lastRelocate = Date.now();
-      if (await this.relocate()) online = await this.online();
+      if (await this.relocate()) st = await this.status();
     }
+    const online = st === 'ok';
+    const locked = st === 'locked';
     const justPlugged = online && this.wasOnline === false;
-    if (this.wasOnline !== online) this.onState && this.onState({ online });
+    if (this.wasOnline !== online || this.wasLocked !== locked) this.onState && this.onState({ online, locked });
     this.wasOnline = online;
+    this.wasLocked = locked;
     if (!online || !c.autoBackup || this.running) return;
     if (justPlugged) {
       await sleep(SETTLE_AFTER_PLUG_MS);

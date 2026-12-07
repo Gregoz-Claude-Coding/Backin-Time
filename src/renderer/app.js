@@ -496,11 +496,14 @@
       return;
     }
     const last = S.snaps[0];
-    chip.replaceChildren(h('span', { class: 'dot' }), S.online ? (last ? `Dernière sauvegarde : ${tickLabel(last.time)}` : 'Aucune sauvegarde pour l’instant') : 'Support de sauvegarde absent');
+    chip.replaceChildren(h('span', { class: 'dot' }), S.online ? (last ? `Dernière sauvegarde : ${tickLabel(last.time)}` : 'Aucune sauvegarde pour l’instant') : S.locked ? 'Disque verrouillé (BitLocker)' : 'Support de sauvegarde absent');
     $('#btn-backup').disabled = !S.online || S.running;
     const banner = $('#banner');
     banner.hidden = S.online;
-    banner.textContent = `Aucun support externe détecté${S.cfg.destPath ? ' (lecteur ' + S.cfg.destPath.slice(0, 2) + ')' : ''} : la sauvegarde et la restauration sont impossibles. Branchez la clé USB ou le disque externe.`;
+    const L = S.cfg.destPath ? S.cfg.destPath.slice(0, 2) : '';
+    if (S.locked) {
+      banner.replaceChildren(`Le disque de sauvegarde ${L} est chiffré et verrouillé : la sauvegarde et la restauration sont impossibles tant qu’il n’est pas déverrouillé. `, h('button', { type: 'button', class: 'pill', style: 'margin-left:10px', onclick: () => openUnlock({ letter: L, path: S.cfg.destPath, label: 'Disque de sauvegarde' }, async () => { await refreshSnaps(); }) }, 'Déverrouiller…'));
+    } else banner.textContent = `Aucun support externe détecté${L ? ' (lecteur ' + L + ')' : ''} : la sauvegarde et la restauration sont impossibles. Branchez la clé USB ou le disque externe.`;
   }
 
   async function backupNow() {
@@ -516,6 +519,7 @@
   async function refreshSnaps() {
     const r = await api.listSnapshots();
     S.online = r.online;
+    S.locked = !!r.locked;
     S.snaps = r.snapshots;
     if (S.pos >= total()) S.pos = total() - 1;
     ensureWindows();
@@ -540,7 +544,8 @@
       if ('online' in m) {
         const was = S.online;
         S.online = m.online;
-        if (was && !m.online) toast('Le support de sauvegarde a été débranché.', true);
+        S.locked = !!m.locked;
+        if (was && !m.online && !m.locked) toast('Le support de sauvegarde a été débranché.', true);
         else if (!was && m.online) toast('Support de sauvegarde détecté.');
         refreshSnaps();
       }
@@ -574,7 +579,9 @@
     const sizeTxt = (d) => (d.size ? ` · ${fmtSize(d.free)} libres sur ${fmtSize(d.size)}` : '');
     const draw = () => {
       const pick = (d) => { cfg.destPath = d.path; draw(); };
-      const driveRows = drives.map((d) =>
+      const driveRows = drives.map((d) => d.locked ?
+        h('div', { class: 'row', role: 'button', tabindex: 0, onclick: () => openUnlock(d, async (u) => { drives = await api.listDrives(); cfg.destPath = u.path; draw(); }) },
+          h('b', {}, `🔒 Lecteur ${d.letter}`), h('span', { class: 'p' }, `${d.label} · chiffré (BitLocker), verrouillé`), h('small', {}, 'Cliquez pour le déverrouiller')) :
         h('div', { class: 'row' + (cfg.destPath === d.path ? ' on' : ''), role: 'radio', tabindex: 0, 'aria-checked': String(cfg.destPath === d.path), onclick: () => pick(d), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(d); } } },
           h('b', {}, `Lecteur ${d.letter}`), h('span', { class: 'p' }, `${d.label}${d.fs ? ' · ' + d.fs : ''}`), h('small', {}, d.size ? `${fmtSize(d.free)} libres sur ${fmtSize(d.size)}` : '')));
       const missing = cfg.destPath && !drives.some((d) => d.path === cfg.destPath);
@@ -582,7 +589,7 @@
       const srcRows = cfg.sources.map((s) =>
         h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: s.enabled !== false, onchange: (e) => { s.enabled = e.target.checked; } }), h('span', {}, `${s.label} `), h('span', { class: 'p', style: 'color:#777;font-size:11.5px' }, s.path)));
       const prog = h('div', { id: 'setup-prog', hidden: true }, h('div', { class: 'prog' }, h('i')), h('div', { id: 'setup-prog-t', style: 'font-size:12.5px;color:#555' }, ''));
-      const save = h('button', { type: 'button', class: 'btn primary', disabled: !drives.some((d) => d.path === cfg.destPath) || !cfg.sources.some((s) => s.enabled !== false), onclick: async () => {
+      const save = h('button', { type: 'button', class: 'btn primary', disabled: !drives.some((d) => d.path === cfg.destPath && !d.locked) || !cfg.sources.some((s) => s.enabled !== false), onclick: async () => {
         save.disabled = true;
         const saved = await api.saveConfig({ destPath: cfg.destPath, sources: cfg.sources, intervalMin: cfg.intervalMin, autoBackup: cfg.autoBackup, launchAtLogin: cfg.launchAtLogin, retention: cfg.retention, autoReclaim: cfg.autoReclaim, wheelSens: cfg.wheelSens });
         if (saved && saved.error) { toast(saved.error, true); save.disabled = false; return; }
@@ -646,7 +653,7 @@
       );
     };
     const sig = (l) => l.map((d) => d.path).join('|');
-    const autoPick = () => { if (!drives.some((d) => d.path === cfg.destPath) && drives.length === 1) cfg.destPath = drives[0].path; };
+    const autoPick = () => { const ok = drives.filter((d) => !d.locked); if (!ok.some((d) => d.path === cfg.destPath) && ok.length === 1) cfg.destPath = ok[0].path; };
     autoPick();
     draw();
     S.cfg.wheelSens = cfg.wheelSens;
@@ -707,6 +714,41 @@
   }
   S.rootOk = () => enabledSources().some((s) => s.id === S.root);
 
+
+
+  // ---------- Disque chiffré (BitLocker) ----------
+  /**
+   * Invite l'utilisateur à déverrouiller son disque dans Windows (code PIN, mot de passe ou clé de
+   * récupération), puis à cliquer sur OK. FilesTimer ne voit jamais ces codes.
+   */
+  function openUnlock(drive, onUnlocked) {
+    const close = () => ov.remove();
+    const msg = h('div', { class: 'warn', hidden: true, role: 'alert' });
+    const ok = h('button', { type: 'button', class: 'btn primary', onclick: async () => {
+      ok.disabled = true;
+      msg.hidden = true;
+      const list = await api.listDrives();
+      const d = list.find((x) => x.letter === drive.letter);
+      ok.disabled = false;
+      if (d && !d.locked) { close(); onUnlocked && onUnlocked(d); return; }
+      msg.hidden = false;
+      msg.textContent = d ? `Le lecteur ${drive.letter} est toujours verrouillé. Saisissez votre code dans la fenêtre Windows (cliquez sur « Ouvrir la fenêtre de déverrouillage » si elle n’est plus visible), puis cliquez sur OK.` : `Le lecteur ${drive.letter} n’est plus détecté. Vérifiez qu’il est branché.`;
+    } }, 'OK');
+    const ov = h('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Disque verrouillé' },
+      h('div', { class: 'dlg', style: 'width:560px' },
+        h('h2', {}, `🔒 Le lecteur ${drive.letter} est verrouillé`),
+        h('p', {}, 'Ce disque est protégé par BitLocker. Pour y accéder :'),
+        h('ol', { style: 'margin:0 0 10px 20px;line-height:1.55' },
+          h('li', {}, 'Cliquez sur « Ouvrir la fenêtre de déverrouillage ».'),
+          h('li', {}, 'Dans la fenêtre Windows, saisissez votre code PIN ou votre mot de passe. Si vous les avez perdus, choisissez « Plus d’options » puis « Entrer la clé de récupération ».'),
+          h('li', {}, 'Quand le disque est déverrouillé, revenez ici et cliquez sur OK.')),
+        h('p', { style: 'font-size:12px;color:#666' }, 'Le code est saisi uniquement dans Windows : FilesTimer ne le voit pas et ne l’enregistre pas.'),
+        h('button', { type: 'button', class: 'btn', onclick: async () => { const r = await api.unlockDrive(drive.letter); if (r && r.error) { msg.hidden = false; msg.textContent = r.error; } } }, 'Ouvrir la fenêtre de déverrouillage'),
+        msg,
+        h('div', { class: 'foot' }, h('button', { type: 'button', class: 'btn', onclick: close }, 'Annuler'), ok)));
+    $('#modal-host').append(ov);
+    api.unlockDrive(drive.letter); // ouvre directement l'invite Windows
+  }
 
   // ---------- Décors (fonds d'écran) ----------
   const builtinUrl = (file) => `url("../../assets/skins/${file}")`;
@@ -783,6 +825,7 @@
     const st = await api.getState();
     S.cfg = st.config;
     S.online = st.online;
+    S.locked = !!st.locked;
     S.running = st.running;
     await applySkin();
 

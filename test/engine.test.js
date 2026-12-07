@@ -329,3 +329,18 @@ test('objet tronqué (retrait brutal) : détecté et réécrit ; instantané san
     await sb.cleanup();
   }
 });
+
+test('Store.probe : support présent, absent, autre volume', async () => {
+  const sb = await sandbox();
+  try {
+    const st = new Store(sb.usb);
+    assert.equal(await st.probe(), 'ok');
+    assert.equal(await st.isOnline(), true);
+    const dev = String((await fsp.stat(sb.usb, { bigint: true })).dev);
+    assert.equal(await st.probe(dev), 'ok');
+    assert.equal(await st.probe(dev + '1'), 'other');
+    assert.equal(await new Store(path.join(sb.usb, 'inexistant')).probe(), 'absent');
+  } finally {
+    await sb.cleanup();
+  }
+});

@@ -97,6 +97,17 @@ mémorisé : une autre clé qui reprendrait la même lettre n'est pas utilisée 
   et les objets tronqués sont détectés (vérification de taille) puis réécrits. La sauvegarde reprend
   d'elle-même au rebranchement.
 
+## Disque externe chiffré (BitLocker)
+
+Un disque BitLocker verrouillé est repéré (🔒) dans la liste des lecteurs. Un clic ouvre une fenêtre
+d'aide : « Ouvrir la fenêtre de déverrouillage » lance l'invite de Windows, où l'utilisateur saisit
+son **code PIN, son mot de passe ou sa clé de récupération** ; puis il clique sur **OK** et FilesTimer
+vérifie que le lecteur est ouvert (sinon il le dit et on peut recommencer). Le code n'est saisi que dans
+Windows : FilesTimer ne le voit ni ne l'enregistre. Si le disque de sauvegarde se verrouille ou est
+rebranché verrouillé, la fenêtre principale l'indique avec un bouton « Déverrouiller… » et une
+notification unique invite à agir ; la sauvegarde reprend dès que le disque est ouvert.
+Les autres chiffrements (VeraCrypt…) ne sont pas détectés : le disque doit être monté avant d'être choisi.
+
 ## Fichiers ouverts
 
 FilesTimer ne touche pas aux fichiers en cours d'utilisation : un fichier Office ouvert (présence de
@@ -175,7 +186,7 @@ empêche une sauvegarde et une purge de tourner en même temps sur la clé. La s
 
 ## État du projet et suite
 
-Version 0.3.1. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
+Version 0.4.0. Fait : sauvegarde incrémentale dédupliquée, instantanés, navigation dans le temps,
 restauration (fichiers et dossiers, avec gestion des conflits), assistant de configuration,
 planification, purge et conservation, décor Aurore.
 
