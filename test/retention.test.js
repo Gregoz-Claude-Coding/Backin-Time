@@ -51,7 +51,7 @@ async function sandbox() {
 }
 const objectsOf = async (usb) => {
   const out = [];
-  const base = path.join(usb, 'FilesTimer', 'objects');
+  const base = path.join(usb, 'Backin-Time', 'objects');
   for (const d of await fsp.readdir(base)) for (const f of await fsp.readdir(path.join(base, d))) out.push(f);
   return out;
 };
@@ -151,7 +151,7 @@ test('objets orphelins : supprimés, sauf les tout récents (sauvegarde en cours
   try {
     await fsp.writeFile(path.join(sb.src, 'a.txt'), 'A');
     await runBackup({ dest: sb.usb, sources: sb.sources, now: () => at(2026, 12, 1) });
-    const base = path.join(sb.usb, 'FilesTimer', 'objects');
+    const base = path.join(sb.usb, 'Backin-Time', 'objects');
     const mk = async (hash, ageMs) => {
       const dir = path.join(base, hash.slice(0, 2));
       await fsp.mkdir(dir, { recursive: true });
@@ -191,8 +191,8 @@ test('verrou : une purge et une sauvegarde ne peuvent pas s\'exécuter en même 
 test('verrou périmé (processus mort) : repris automatiquement', async () => {
   const sb = await sandbox();
   try {
-    await fsp.mkdir(path.join(sb.usb, 'FilesTimer'), { recursive: true });
-    await fsp.writeFile(path.join(sb.usb, 'FilesTimer', 'lock'), JSON.stringify({ pid: 2147483646, host: os.hostname(), kind: 'backup', time: Date.now() }));
+    await fsp.mkdir(path.join(sb.usb, 'Backin-Time'), { recursive: true });
+    await fsp.writeFile(path.join(sb.usb, 'Backin-Time', 'lock'), JSON.stringify({ pid: 2147483646, host: os.hostname(), kind: 'backup', time: Date.now() }));
     await fsp.writeFile(path.join(sb.src, 'a.txt'), 'A');
     const r = await runBackup({ dest: sb.usb, sources: sb.sources });
     assert.equal(r.changed, true);

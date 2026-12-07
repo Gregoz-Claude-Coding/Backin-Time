@@ -485,8 +485,19 @@ function registerIpc() {
   ipcMain.handle('win:close', () => win && win.close());
 }
 
-// Le dossier de données garde son ancien nom (« FilesTimer ») : la configuration existante est conservée malgré le changement de nom.
-app.setPath('userData', path.join(app.getPath('appData'), 'FilesTimer'));
+// Dossier de données : repris tel quel depuis le dossier d'une version antérieure (réglages conservés), puis supprimé.
+{
+  const roaming = app.getPath('appData');
+  const dataDir = path.join(roaming, 'Backin-Time');
+  const oldDir = path.join(roaming, require('../engine/legacy').LEGACY_DIR);
+  try {
+    if (fs.existsSync(path.join(oldDir, 'config.json')) && !fs.existsSync(path.join(dataDir, 'config.json'))) {
+      fs.cpSync(oldDir, dataDir, { recursive: true, force: false });
+      fs.rmSync(oldDir, { recursive: true, force: true });
+    }
+  } catch { /* on repartira de réglages neufs plutôt que de bloquer le démarrage */ }
+  app.setPath('userData', dataDir);
+}
 // Chaque utilisateur Windows a son propre dossier de sauvegarde sur le support.
 engine.Store.user = String(require('os').userInfo().username || 'utilisateur').replace(/[^\w.\- ]/g, '_').slice(0, 64) || 'utilisateur';
 const gotLock = app.requestSingleInstanceLock();

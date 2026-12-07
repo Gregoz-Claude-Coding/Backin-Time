@@ -2,7 +2,7 @@
 /**
  * Dépôt de sauvegarde sur le support (clé USB).
  *
- *   <dest>/FilesTimer/
+ *   <dest>/Backin-Time/
  *     objects/ab/abcdef…        contenu des fichiers, nommé par son SHA-256
  *     snapshots/<id>.json.gz    manifeste complet d'un instantané
  *     snapshots/<id>.meta.json  résumé léger (liste rapide)
@@ -25,7 +25,8 @@ const { promisify } = require('util');
 const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
 
-const ROOT_DIR = 'FilesTimer';
+const ROOT_DIR = 'Backin-Time';
+const { LEGACY_DIR } = require('./legacy');
 const USERS_DIR = 'utilisateurs';
 const prepared = new Set(); // « lecteur|série » déjà préparés pour l'utilisateur courant
 const FORMAT = 1;
@@ -82,6 +83,7 @@ class Store {
    * @returns {Promise<() => Promise<void>>} fonction de libération
    */
   async acquireLock(kind) {
+    if (Store.user) await Store.prepareUser(this.dest); // migration éventuelle avant toute écriture
     await fsp.mkdir(this.base, { recursive: true });
     const file = path.join(this.base, 'lock');
     const body = JSON.stringify({ pid: process.pid, host: os.hostname(), kind, time: Date.now() });
@@ -145,7 +147,7 @@ class Store {
   }
 
   /**
-   * Séparation des utilisateurs Windows : chacun a son dossier `FilesTimer/utilisateurs/<nom>`.
+   * Séparation des utilisateurs Windows : chacun a son dossier `Backin-Time/utilisateurs/<nom>`.
    * Une sauvegarde faite avant cette séparation (dossiers à plat) est rattachée au premier utilisateur
    * qui ouvre le support, puis le dossier est protégé par des droits NTFS quand le volume les gère.
    */
@@ -156,7 +158,15 @@ class Store {
 
   /** Empreinte du dossier de sauvegarde ('' si le dossier n'existe pas encore). */
   static async readId(dest) {
-    try { return String(JSON.parse(await fsp.readFile(Store.idFile(dest), 'utf8')).id || ''); } catch { return ''; }
+    const tryRead = async (f) => { try { return String(JSON.parse(await fsp.readFile(f, 'utf8')).id || ''); } catch { return ''; } };
+    return (await tryRead(Store.idFile(dest))) || (await tryRead(Store.idFile(dest).replace(path.sep + ROOT_DIR + path.sep, path.sep + LEGACY_DIR + path.sep)));
+  }
+
+  /** Dossier d'une version antérieure de l'application : renommé une fois pour toutes (sans copie : même volume). */
+  static async migrateRoot(dest) {
+    const oldDir = path.join(dest, LEGACY_DIR);
+    const newDir = path.join(dest, ROOT_DIR);
+    if (fs.existsSync(oldDir) && !fs.existsSync(newDir)) await fsp.rename(oldDir, newDir);
   }
 
   /** Lit l'empreinte, en la créant pour une sauvegarde plus ancienne qui n'en a pas ('' si aucun dossier). */
@@ -173,6 +183,7 @@ class Store {
   }
 
   static async prepareUser(dest) {
+    await Store.migrateRoot(dest);
     const root = path.join(dest, ROOT_DIR);
     const mine = path.join(root, USERS_DIR, Store.user);
     await fsp.mkdir(mine, { recursive: true });
