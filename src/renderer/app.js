@@ -522,18 +522,19 @@
     chip.className = S.online ? '' : 'off';
     if (progress) {
       const pct = progress.total ? Math.round((progress.done / progress.total) * 100) : 0;
-      chip.replaceChildren(h('span', { class: 'dot' }), progress.phase === 'scan' ? t('Analyse des dossiers…') : t('Sauvegarde {done} / {total}', { done: progress.done, total: progress.total }), h('span', { class: 'bar' }, h('i', { style: `width:${pct}%` })));
+      chip.replaceChildren(h('span', { class: 'dot' }), progress.phase === 'scan' ? t('Analyse des dossiers…') : progress.phase === 'sync' ? t('Envoi vers le réseau…') : t('Sauvegarde {done} / {total}', { done: progress.done, total: progress.total }), h('span', { class: 'bar' }, h('i', { style: `width:${pct}%` })));
       return;
     }
     const last = S.snaps[0];
-    chip.replaceChildren(h('span', { class: 'dot' }), S.online ? (last ? t('Dernière sauvegarde : {t}', { t: tickLabel(last.time) }) : t('Aucune sauvegarde pour l’instant')) : S.locked ? t('Disque verrouillé (BitLocker)') : t('Support de sauvegarde absent'));
+    chip.replaceChildren(h('span', { class: 'dot' }), (S.online ? (last ? t('Dernière sauvegarde : {t}', { t: tickLabel(last.time) }) : t('Aucune sauvegarde pour l’instant')) : S.locked ? t('Disque verrouillé (BitLocker)') : t('Support de sauvegarde absent')) + (S.pending ? ' · ' + tn(S.pending, '{n} en attente d’envoi', '{n} en attente d’envoi') : ''));
     $('#btn-backup').disabled = !S.online || S.running;
     const banner = $('#banner');
     banner.hidden = S.online;
     const L = S.cfg.destPath ? S.cfg.destPath.slice(0, 2) : '';
     if (S.locked) {
       banner.replaceChildren(t('Le disque de sauvegarde {L} est chiffré et verrouillé : la sauvegarde et la restauration sont impossibles tant qu’il n’est pas déverrouillé.', { L }) + ' ', h('button', { type: 'button', class: 'pill', style: 'margin-left:10px', onclick: () => openUnlock({ letter: L, path: S.cfg.destPath, label: t('Disque de sauvegarde') }, async () => { await refreshSnaps(); }) }, t('Déverrouiller…')));
-    } else banner.textContent = L ? t('Aucun support externe détecté (lecteur {L}) : la sauvegarde et la restauration sont impossibles. Branchez la clé USB ou le disque externe.', { L }) : t('Aucun support externe détecté : la sauvegarde et la restauration sont impossibles. Branchez la clé USB ou le disque externe.');
+    } else if (S.cfg.netEnabled && S.cfg.netPath) banner.textContent = t('Ni la clé ni le chemin réseau ne répondent : les sauvegardes sont mises en attente sur cet ordinateur et seront envoyées dès le retour du support.');
+    else banner.textContent = L ? t('Aucun support externe détecté (lecteur {L}) : la sauvegarde et la restauration sont impossibles. Branchez la clé USB ou le disque externe.', { L }) : t('Aucun support externe détecté : la sauvegarde et la restauration sont impossibles. Branchez la clé USB ou le disque externe.');
   }
 
   async function backupNow() {
@@ -550,6 +551,7 @@
     const r = await api.listSnapshots();
     S.online = r.online;
     S.locked = !!r.locked;
+    S.pending = r.pending || 0;
     S.snaps = r.snapshots;
     if (S.pos >= total()) S.pos = total() - 1;
     ensureWindows();
@@ -566,11 +568,19 @@
     else if (m.type === 'backup-done') {
       S.running = false;
       const open = m.skipped ? ' ' + tn(m.skipped, '{n} fichier ouvert ou en cours d’écriture sera sauvegardé au prochain passage.', '{n} fichiers ouverts ou en cours d’écriture seront sauvegardés au prochain passage.') : '';
-      if (m.changed) toast(t('Sauvegarde terminée : {a} nouveau(x), {m} modifié(s), {d} supprimé(s).', { a: m.added, m: m.modified, d: m.deleted }) + open);
+      if (m.queued) toast(t('Réseau injoignable : la sauvegarde est mise en attente sur cet ordinateur et sera envoyée dès le retour du réseau.'));
+      else if (m.changed) toast(t('Sauvegarde terminée : {a} nouveau(x), {m} modifié(s), {d} supprimé(s).', { a: m.added, m: m.modified, d: m.deleted }) + open);
       else if (m.skipped) toast(open.trim());
       refreshSnaps();
     } else if (m.type === 'state') {
       if ('running' in m) { S.running = m.running; if (!m.running) renderStatus(); }
+      if ('pending' in m) { S.pending = m.pending; renderStatus(); }
+      if ('netOnline' in m) {
+        if (m.netOnline && S.netOnline === false && S.cfg.netEnabled) toast(t(m.pending ? 'Réseau retrouvé : envoi des sauvegardes en attente…' : 'Réseau retrouvé.'));
+        if (!m.netOnline && S.netOnline && S.cfg.netEnabled) toast(t('Réseau perdu : les sauvegardes seront mises en attente sur cet ordinateur.'), true);
+        S.netOnline = m.netOnline;
+      }
+      if (m.syncError) toast(t('Envoi vers le réseau interrompu : {e}', { e: m.syncError }), true);
       if ('online' in m) {
         const was = S.online;
         S.online = m.online;
@@ -600,6 +610,12 @@
     if (cfg.autoReclaim === undefined) cfg.autoReclaim = true;
     cfg.wheelSens = Number(cfg.wheelSens) || 7;
     cfg.sounds = cfg.sounds !== false;
+    cfg.netEnabled = !!cfg.netEnabled;
+    cfg.netPath = cfg.netPath || '';
+    cfg.spoolPath = cfg.spoolPath || '';
+    let useUsb = !!cfg.destPath || !cfg.netEnabled;
+    let codeInfo = null;
+    if (!first) api.codeStatus().then((c) => { codeInfo = c; const top = $('#setup-dlg') && $('#setup-dlg').scrollTop; if ($('#setup-dlg')) { draw(); $('#setup-dlg').scrollTop = top; } }).catch(() => {});
     // Une autre clé a pris la lettre du disque de sauvegarde : on ne la présélectionne surtout pas.
     const foreign = !!st.foreign;
     const oldPath = cfg.destPath;
@@ -631,11 +647,35 @@
       const more = hiddenCount > 0 && !showAll ? h('button', { type: 'button', class: 'btn', style: 'margin-top:4px', onclick: () => { showAll = true; draw(); } }, t('Mon disque n’apparaît pas ? Afficher les {n} autre(s) disque(s)', { n: hiddenCount })) : null;
       const srcRows = cfg.sources.map((s) =>
         h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: s.enabled !== false, onchange: (e) => { s.enabled = e.target.checked; } }), h('span', {}, `${t(s.label)} `), h('span', { class: 'p', style: 'color:#777;font-size:11.5px' }, s.path)));
+      const canSave = () => (((useUsb && cfg.destPath && drives.some((d) => d.path === cfg.destPath && !d.locked)) || (cfg.netEnabled && cfg.netPath.trim())) && cfg.sources.some((s) => s.enabled !== false));
+      const refreshSave = () => { const b = $('#setup-save'); if (b) b.disabled = !canSave(); };
+      const pathRow = (id, value, placeholder, onInput, browseTitle) => h('div', { style: 'display:flex;gap:8px;margin:4px 0 6px' },
+        h('input', { type: 'text', id, value, placeholder, spellcheck: 'false', style: 'flex:1;padding:7px 9px;border:1px solid #b9c2d3;border-radius:8px;font:inherit', oninput: (e) => { onInput(e.target.value); refreshSave(); } }),
+        h('button', { type: 'button', class: 'btn', onclick: async () => { const p = await api.pickFolder({ title: browseTitle }); if (p) { onInput(p); $('#' + id).value = p; refreshSave(); } } }, t('Parcourir…')));
+      const netBlock = h('div', { style: 'margin-top:8px' },
+        h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: cfg.netEnabled, onchange: (e) => { cfg.netEnabled = e.target.checked; draw(); } }), t('Sauvegarder sur un chemin réseau (partage SMB, lecteur réseau…)')),
+        ...(cfg.netEnabled ? [
+          h('div', { class: 'p', style: 'font-size:12px;color:#666;margin:0 0 2px' }, t('Lettre de lecteur ({a}) ou chemin absolu ({b}). Si le réseau est perdu, les sauvegardes sont gardées sur cet ordinateur puis envoyées dès son retour.', { a: 'Z:\\Sauvegardes', b: '\\\\serveur\\partage\\Sauvegardes' })),
+          pathRow('net-path', cfg.netPath, '\\\\serveur\\partage\\Sauvegardes', (v) => { cfg.netPath = v; }, t('Choisir le dossier réseau')),
+          h('div', { style: 'display:flex;align-items:center;gap:10px;margin-bottom:6px' },
+            h('button', { type: 'button', class: 'btn', onclick: async () => { const m = $('#net-msg'); m.textContent = t('Test en cours…'); m.style.color = '#555'; const r = await api.testNet(cfg.netPath); m.textContent = r.ok ? t('Chemin réseau accessible en écriture.') : r.error; m.style.color = r.ok ? '#17803d' : '#a33'; } }, t('Tester la connexion')),
+            h('span', { id: 'net-msg', style: 'font-size:12px' }, '')),
+          h('div', { class: 'p', style: 'font-size:12px;color:#666;margin:6px 0 0' }, t('Réserve en cas de coupure réseau (facultatif) : si le disque de cet ordinateur manque de place, les sauvegardes en attente sont écrites ici (disque externe).')),
+          pathRow('spool-path', cfg.spoolPath, 'E:\\', (v) => { cfg.spoolPath = v; }, t('Choisir le support de réserve')),
+        ] : []));
+      const codeBlock = first ? null : h('div', {},
+        h('div', { class: 'p', style: 'font-size:12px;color:#666;margin:0 0 6px;line-height:1.4' }, t('Code de réplication (facultatif) : il est exigé pour ouvrir vos sauvegardes depuis un autre PC ou une autre session Windows. Sans code, l’ouverture reste libre.')),
+        !codeInfo || !codeInfo.available ? h('div', { class: 'p', style: 'font-size:12px;color:#8a6d00' }, t('Branchez le support de sauvegarde pour définir un code.')) :
+          h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;align-items:center' },
+            ...(codeInfo.protected ? [h('input', { type: 'password', id: 'code-cur', placeholder: t('Code actuel'), autocomplete: 'off', style: 'padding:7px 9px;border:1px solid #b9c2d3;border-radius:8px;font:inherit;width:150px' })] : []),
+            h('input', { type: 'password', id: 'code-new', placeholder: t('Nouveau code (6 caractères min.)'), autocomplete: 'off', style: 'padding:7px 9px;border:1px solid #b9c2d3;border-radius:8px;font:inherit;width:220px' }),
+            h('button', { type: 'button', class: 'btn', onclick: async () => { const r = await api.codeSet({ code: $('#code-new').value, current: $('#code-cur') ? $('#code-cur').value : '' }); if (r.error) return toast(r.error, true); codeInfo = { available: true, protected: true }; toast(t('Code de réplication enregistré. Notez-le : il est indispensable sur un autre PC.')); draw(); } }, codeInfo.protected ? t('Changer le code') : t('Définir le code')),
+            ...(codeInfo.protected ? [h('button', { type: 'button', class: 'btn', onclick: async () => { const r = await api.codeSet({ code: '', current: $('#code-cur').value }); if (r.error) return toast(r.error, true); codeInfo = { available: true, protected: false }; toast(t('Code de réplication retiré.')); draw(); } }, t('Retirer le code'))] : [])));
       const prog = h('div', { id: 'setup-prog', hidden: true }, h('div', { class: 'prog' }, h('i')), h('div', { id: 'setup-prog-t', style: 'font-size:12.5px;color:#555' }, ''));
-      const save = h('button', { type: 'button', class: 'btn primary', disabled: !cfg.destPath || !drives.some((d) => d.path === cfg.destPath && !d.locked) || !cfg.sources.some((s) => s.enabled !== false), onclick: async () => {
+      const save = h('button', { type: 'button', class: 'btn primary', id: 'setup-save', disabled: !canSave(), onclick: async () => {
         save.disabled = true;
         const chosen = drives.find((d) => d.path === cfg.destPath);
-        const saved = await api.saveConfig({ destPath: cfg.destPath, destLabel: chosen && chosen.label ? chosen.label : (cfg.destLabel || ''), sources: cfg.sources, intervalMin: cfg.intervalMin, autoBackup: cfg.autoBackup, launchAtLogin: cfg.launchAtLogin, retention: cfg.retention, autoReclaim: cfg.autoReclaim, wheelSens: cfg.wheelSens, sounds: cfg.sounds });
+        const saved = await api.saveConfig({ destPath: useUsb ? cfg.destPath : '', destLabel: useUsb && chosen && chosen.label ? chosen.label : (cfg.destLabel || ''), netEnabled: cfg.netEnabled, netPath: cfg.netPath, spoolPath: cfg.spoolPath, sources: cfg.sources, intervalMin: cfg.intervalMin, autoBackup: cfg.autoBackup, launchAtLogin: cfg.launchAtLogin, retention: cfg.retention, autoReclaim: cfg.autoReclaim, wheelSens: cfg.wheelSens, sounds: cfg.sounds });
         if (saved && saved.error) { toast(saved.error, true); save.disabled = false; return; }
         S.cfg = (await api.getState()).config;
         if (!S.rootOk()) S.root = enabledSources()[0].id;
@@ -660,12 +700,16 @@
           h('div', { class: 'dlg', id: 'setup-dlg' },
             h('h2', {}, first ? t('Bienvenue dans Backin-Time') : t('Réglages')),
             h('p', {}, t('Backin-Time copie vos dossiers personnels sur un support externe et conserve chaque version : vous pourrez revenir dans le temps et récupérer ce qui a été supprimé ou déplacé.')),
-            h('h3', {}, t('1. Sur quel lecteur sauvegarder ?')),
+            first ? h('button', { type: 'button', class: 'btn', style: 'margin-bottom:6px', onclick: () => openRecover() }, t('J’ai déjà des sauvegardes (nouveau PC)…')) : null,
+            h('h3', {}, t('1. Où sauvegarder ?')),
+            h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: useUsb, onchange: (e) => { useUsb = e.target.checked; draw(); } }), t('Sauvegarder sur une clé USB ou un disque externe')),
+            ...(!useUsb ? [] : [
             h('p', { style: 'font-size:12.5px;color:#666;margin:0 0 6px' }, t('Choisissez la lettre du lecteur externe (clé USB ou disque externe). Le disque de l’ordinateur n’est pas proposé : une sauvegarde au même endroit que les fichiers ne protège de rien.')),
             ...(loadingDrives ? [loading] : []),
             ...(shown.length ? driveRows : loadingDrives ? [] : [noDrive]),
             more,
-            !loadingDrives && missing && shown.length ? h('div', { class: 'warn' }, (cfg.destLabel ? t('Votre disque de sauvegarde « {label} » n’est pas branché', { label: cfg.destLabel }) : t('Votre disque de sauvegarde n’est pas branché')) + (foreign ? ' ' + t('(la lettre {L} est maintenant utilisée par un autre disque)', { L: oldPath.slice(0, 2) }) : '') + '. ' + t('Rebranchez-le : il est reconnu par son identité, quelle que soit sa lettre. Ou choisissez un des lecteurs ci-dessus.')) : null,
+            !loadingDrives && missing && shown.length ? h('div', { class: 'warn' }, (cfg.destLabel ? t('Votre disque de sauvegarde « {label} » n’est pas branché', { label: cfg.destLabel }) : t('Votre disque de sauvegarde n’est pas branché')) + (foreign ? ' ' + t('(la lettre {L} est maintenant utilisée par un autre disque)', { L: oldPath.slice(0, 2) }) : '') + '. ' + t('Rebranchez-le : il est reconnu par son identité, quelle que soit sa lettre. Ou choisissez un des lecteurs ci-dessus.')) : null]),
+            netBlock,
             h('h3', {}, t('2. Quoi sauvegarder ?')),
             ...srcRows,
             h('button', { type: 'button', class: 'btn', onclick: async () => { const p = await api.pickFolder({ title: t('Ajouter un dossier à sauvegarder') }); if (p) { const base = p.split(/[\\/]/).filter(Boolean).pop() || t('Dossier'); cfg.sources.push({ id: 'custom' + Date.now().toString(36), label: base, path: p, enabled: true }); draw(); } } }, t('Ajouter un dossier…')),
@@ -693,6 +737,9 @@
             first ? null : h('div', { style: 'display:flex;align-items:center;gap:12px;margin-top:6px' },
               h('button', { type: 'button', class: 'btn', onclick: () => openPurge(cfg.retention) }, t('Nettoyer maintenant…')),
               h('span', { id: 'space-info', style: 'font-size:12px;color:#555' }, spaceText(space))),
+            first ? null : h('h3', {}, t('5. Sécurité et récupération')),
+            codeBlock,
+            first ? null : h('button', { type: 'button', class: 'btn', style: 'margin-top:8px', onclick: () => openRecover() }, t('Récupérer des sauvegardes d’un autre PC…')),
             prog,
             h('div', { class: 'foot' }, first ? null : h('button', { type: 'button', class: 'btn', onclick: () => $('#modal-host').replaceChildren() }, t('Annuler')), save)
           )
@@ -743,6 +790,70 @@
       const d2 = $('#setup-dlg');
       if (d2) d2.scrollTop = top;
     }, 3000);
+  }
+
+  // ---------- Récupération sur un autre PC ----------
+  /** Retrouve des sauvegardes sur une clé, un disque ou un chemin réseau, et les relie à cette installation. */
+  async function openRecover() {
+    let kind = 'usb';
+    let where = '';
+    let scan = null; // { dest, users, denied }
+    let sel = null;
+    let msg = '';
+    let busy = false;
+    let typedCode = '';
+    let drives = [];
+    api.listDrivesQuick().then((q) => { drives = q; if ($('#recover-dlg')) draw(); }).catch(() => {});
+    const close = () => { const o = $('#recover-ov'); if (o) o.remove(); };
+    const when = (ms) => (ms ? new Date(ms).toLocaleString(I18N.locale, { dateStyle: 'medium', timeStyle: 'short' }) : '—');
+    const scanNow = async () => {
+      msg = ''; scan = null; sel = null; busy = true; draw();
+      const r = await api.recoverScan(where);
+      busy = false;
+      if (r.error) msg = r.error; else { scan = r; if (r.users.length === 1 && !r.users[0].denied) sel = r.users[0]; }
+      draw();
+    };
+    const draw = () => {
+      const host = $('#recover-ov');
+      const ov = host || h('div', { class: 'overlay', id: 'recover-ov', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('Récupération sur un autre PC') });
+      const input = h('div', { style: 'display:flex;gap:8px;margin:6px 0' },
+        h('input', { type: 'text', id: 'recover-path', value: where, placeholder: kind === 'usb' ? 'E:\\' : '\\\\serveur\\partage\\Sauvegardes', spellcheck: 'false', style: 'flex:1;padding:7px 9px;border:1px solid #b9c2d3;border-radius:8px;font:inherit', oninput: (e) => { where = e.target.value; }, onkeydown: (e) => { if (e.key === 'Enter') scanNow(); } }),
+        h('button', { type: 'button', class: 'btn', onclick: async () => { const p = await api.pickFolder({ title: t('Choisir le dossier réseau') }); if (p) { where = p; draw(); } } }, t('Parcourir…')),
+        h('button', { type: 'button', class: 'btn primary', disabled: busy, onclick: scanNow }, t('Rechercher')));
+      const rows = scan ? (scan.users.length ? scan.users.map((u) => h('div', { class: 'row' + (sel && sel.user === u.user ? ' on' : ''), role: 'radio', tabindex: 0, 'aria-checked': String(!!sel && sel.user === u.user), onclick: () => { sel = u; draw(); } },
+        h('b', {}, (u.needsCode ? '🔒 ' : '') + u.user), h('span', { class: 'p' }, `${u.owner && u.owner.host ? u.owner.host + ' · ' : ''}${tn(u.snapshots, '{n} sauvegarde', '{n} sauvegardes')}`), h('small', {}, t('Dernière : {t}', { t: when(u.latest) }))))
+        : [h('div', { class: 'warn' }, scan.denied ? t('Accès refusé : ces sauvegardes appartiennent à une autre installation de Windows.') : t('Aucune sauvegarde Backin-Time trouvée ici.'))]) : [];
+      const take = scan && scan.denied ? [h('button', { type: 'button', class: 'btn', onclick: async () => { msg = t('Reprise des droits en cours…'); draw(); const r = await api.recoverTake({ path: scan.dest }); if (r.error) { msg = r.error; draw(); } else scanNow(); } }, t('Reprendre les droits (administrateur)…'))] : [];
+      const needCode = sel && sel.needsCode;
+      const go = h('button', { type: 'button', class: 'btn primary', disabled: !sel || busy, onclick: async () => {
+        const code = typedCode;
+        busy = true; msg = ''; draw();
+        const r = await api.recoverOpen({ path: scan.dest, user: sel.user, kind, code });
+        busy = false;
+        if (r && r.error) { msg = r.error; draw(); return; }
+        S.cfg = (await api.getState()).config;
+        if (!S.rootOk()) S.root = enabledSources()[0].id;
+        close();
+        $('#modal-host').replaceChildren();
+        await refreshSnaps();
+        toast(t('Sauvegardes de « {user} » connectées. Remontez dans le temps pour restaurer : vos fichiers seront remis dans votre dossier utilisateur actuel.', { user: sel.user }));
+      } }, t('Utiliser ces sauvegardes'));
+      const dlg = h('div', { class: 'dlg', id: 'recover-dlg', style: 'width:620px' },
+        h('h2', {}, t('Récupération sur un autre PC')),
+        h('p', {}, t('PC remplacé, formaté ou nouvelle session Windows : branchez la clé ou le disque de sauvegarde (ou indiquez le chemin réseau) pour retrouver vos fichiers. Vos dossiers sont remis dans le profil de la session actuelle.')),
+        h('div', { style: 'display:flex;gap:8px' },
+          h('button', { type: 'button', class: 'btn' + (kind === 'usb' ? ' primary' : ''), onclick: () => { kind = 'usb'; scan = null; sel = null; draw(); } }, t('Clé USB ou disque externe')),
+          h('button', { type: 'button', class: 'btn' + (kind === 'net' ? ' primary' : ''), onclick: () => { kind = 'net'; scan = null; sel = null; draw(); } }, t('Chemin réseau'))),
+        ...(kind === 'usb' && drives.length ? [h('div', { style: 'display:flex;gap:6px;margin-top:6px;flex-wrap:wrap' }, ...drives.map((d) => h('button', { type: 'button', class: 'btn', onclick: () => { where = d.path; scanNow(); } }, d.letter)))] : []),
+        input,
+        ...rows, ...take,
+        ...(needCode ? [h('div', { style: 'margin:8px 0 2px' }, t('Ces sauvegardes sont protégées par un code de réplication :')), h('input', { type: 'password', id: 'recover-code', value: typedCode, oninput: (e) => { typedCode = e.target.value; }, autocomplete: 'off', placeholder: t('Code de réplication'), style: 'padding:7px 9px;border:1px solid #b9c2d3;border-radius:8px;font:inherit;width:260px' })] : []),
+        msg ? h('div', { class: 'warn', role: 'alert', style: 'margin-top:8px' }, msg) : null,
+        h('div', { class: 'foot' }, h('button', { type: 'button', class: 'btn', onclick: close }, t('Annuler')), go));
+      ov.replaceChildren(dlg);
+      if (!host) $('#modal-host').append(ov);
+    };
+    draw();
   }
 
   // ---------- Purge ----------

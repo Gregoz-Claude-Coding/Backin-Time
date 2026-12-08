@@ -3,13 +3,14 @@ const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, Not
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { Config } = require('./config');
+const { Config, normalizeNetPath } = require('./config');
 const { Scheduler } = require('./scheduler');
 const strings = require('./strings');
 const { mt } = strings;
 const { listRemovableDrives, quickDrives, driveDiag } = require('./drives');
 const engine = require('../engine');
 const { Skins } = require('./skins');
+const imaging = require('./imaging');
 const { EXTRAS_ID, EXTRAS_LABEL, stageExtras } = require('./extras');
 const { applyExtras, summary: extrasSummary } = require('./extras-restore');
 const { BIN_ID, BIN_LABEL, stageRecycleBin } = require('./recyclebin');
@@ -34,19 +35,25 @@ let scheduler;
 let store = null;
 let storeDest = '';
 
-function getStore() {
-  const c = config.get();
-  if (!store || storeDest !== c.destPath) {
-    storeDest = c.destPath;
-    store = new engine.Store(c.destPath);
+function getStore(dest) {
+  if (!store || storeDest !== dest) {
+    storeDest = dest;
+    store = new engine.Store(dest);
   }
   return store;
+}
+
+/** Dépôt consulté par l'interface : la clé si elle est branchée, sinon le chemin réseau (null si aucun n'est joignable). */
+async function activeStore() {
+  const dest = await scheduler.activeDest();
+  return dest ? getStore(dest) : null;
 }
 
 function send(msg) {
   if (win && !win.isDestroyed()) win.webContents.send('app:event', msg);
 }
 
+const NET_EX = { a: 'Z:\\', b: '\\\\serveur\\partage\\dossier' };
 const extrasDir = () => path.join(app.getPath('userData'), 'staging');
 const binDir = () => path.join(app.getPath('userData'), 'staging-corbeille');
 /** Ajoute (une fois) la source « Favoris et accès rapide » aux configurations existantes. */
@@ -265,11 +272,14 @@ function registerIpc() {
     const c = config.get();
     if (!c.sources.length) c.sources = defaultSources();
     else if (!c.extrasAsked || !c.binAsked) Object.assign(c, config.set({ sources: ensureBin(c.extrasAsked ? c : ensureExtras(c)).sources, extrasAsked: true, binAsked: true }));
-    const status = c.destPath ? await getStore().probe(c.destDev, c.destId) : 'absent';
-    const online = status === 'ok';
+    const status = c.destPath ? await getStore(c.destPath).probe(c.destDev, c.destId) : 'absent';
+    const netOnline = (await scheduler.netStatus()) === 'ok';
+    const online = status === 'ok' || netOnline;
     return {
       config: c,
-      locked: status === 'locked',
+      netOnline,
+      pending: await scheduler.countPending(),
+      locked: status === 'locked' && !netOnline,
       configured: config.isConfigured(),
       online,
       foreign: status === 'other',
@@ -324,9 +334,20 @@ function registerIpc() {
 
   ipcMain.handle('config:save', async (_e, patch) => {
     const allowed = {};
-    for (const k of ['destPath', 'destLabel', 'lang', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens', 'skinDim', 'sounds']) if (k in patch) allowed[k] = patch[k];
+    for (const k of ['destPath', 'destLabel', 'lang', 'sources', 'skin', 'intervalMin', 'autoBackup', 'launchAtLogin', 'retention', 'autoReclaim', 'wheelSens', 'skinDim', 'sounds', 'netEnabled', 'netPath', 'spoolPath']) if (k in patch) allowed[k] = patch[k];
     if (Array.isArray(allowed.sources)) allowed.sources = allowed.sources.map((x) => (x && x.id === EXTRAS_ID ? { ...x, path: extrasDir() } : x && x.id === BIN_ID ? { ...x, path: binDir() } : x));
-    if ('destPath' in allowed) {
+    // Chemin réseau : lettre de lecteur ou chemin absolu (UNC…) ; le disque système n'est pas une destination.
+    if ('netPath' in allowed) {
+      allowed.netPath = normalizeNetPath(allowed.netPath);
+      if (allowed.netEnabled && !allowed.netPath) return { error: mt('Saisissez un chemin réseau absolu (lecteur « {a} » ou « {b} »).', NET_EX) };
+      if (process.platform === 'win32' && allowed.netPath && !/^[\\/]{2}/.test(allowed.netPath) && (process.env.SystemDrive || 'C:').toUpperCase() === allowed.netPath.slice(0, 2).toUpperCase()) return { error: mt('Le disque système ne peut pas servir de support de sauvegarde : branchez une clé USB ou un disque externe.') };
+    }
+    if ('spoolPath' in allowed) allowed.spoolPath = normalizeNetPath(allowed.spoolPath);
+    const noUsb = 'destPath' in allowed && !String(allowed.destPath || '').trim();
+    if (noUsb) { allowed.destPath = ''; allowed.destDev = ''; allowed.destId = ''; allowed.destLabel = ''; }
+    const willNet = 'netEnabled' in allowed ? allowed.netEnabled && allowed.netPath : config.get().netEnabled;
+    if (noUsb && !willNet) return { error: mt('Choisissez un support de sauvegarde : clé USB ou chemin réseau.') };
+    if ('destPath' in allowed && !noUsb) {
       const m = /^([a-zA-Z]):/.exec(String(allowed.destPath || ''));
       if (process.platform === 'win32') {
         if (!m) return { error: mt('Choisissez la lettre d’un lecteur externe (clé USB ou disque externe).') };
@@ -336,12 +357,116 @@ function registerIpc() {
       try { allowed.destDev = String(fs.statSync(allowed.destPath, { bigint: true }).dev); } catch (e) { return { error: e && e.code === 'ENOENT' ? mt('Ce lecteur est introuvable. Branchez la clé USB puis réessayez.') : mt('Ce lecteur est verrouillé ou illisible (BitLocker ?). Déverrouillez-le dans Windows puis réessayez.') }; }
     }
     // Nouveau disque choisi : on adopte l'empreinte de son dossier de sauvegarde s'il en a un (sinon elle sera apprise à la première sauvegarde).
-    if ('destPath' in allowed) allowed.destId = await engine.Store.ensureId(allowed.destPath).catch(() => '');
+    if ('destPath' in allowed && allowed.destPath) allowed.destId = await engine.Store.ensureId(allowed.destPath).catch(() => '');
     const c = config.set(allowed);
     store = null;
     if ('lang' in allowed) { buildTrayMenu(); updateTray(); }
     if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!c.launchAtLogin, args: ['--hidden'] });
     return c;
+  });
+
+  // Test d'un chemin réseau : joignable, dossier, et écriture possible.
+  ipcMain.handle('net:test', async (_e, p) => {
+    const dir = normalizeNetPath(p);
+    if (!dir) return { error: mt('Saisissez un chemin réseau absolu (lecteur « {a} » ou « {b} »).', NET_EX) };
+    try {
+      const st = await Promise.race([fs.promises.stat(dir), new Promise((_r, rej) => setTimeout(() => rej(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })), 8000))]);
+      if (!st.isDirectory()) return { error: mt('Ce chemin n’est pas un dossier.') };
+      const probe = path.join(dir, '.backin-time-test-' + process.pid);
+      await fs.promises.writeFile(probe, 'ok');
+      await fs.promises.rm(probe, { force: true });
+      return { ok: true };
+    } catch (e) {
+      return { error: e.code === 'ENOENT' || e.code === 'ETIMEDOUT' ? mt('Chemin réseau injoignable. Vérifiez qu’il est connecté, puis réessayez.') : mt('Ce dossier est refusé en écriture ({code}). Vérifiez vos droits sur le partage.', { code: e.code || e.message }) };
+    }
+  });
+
+  // ---------- Récupération sur un autre PC et code de réplication ----------
+  const rootOf = (p) => { const m = /^([a-zA-Z]):/.exec(String(p || '')); return m && String(p).length <= 3 ? m[1].toUpperCase() + ':\\' : normalizeNetPath(p); };
+
+  /** Cherche les sauvegardes présentes sur un support (clé ou chemin réseau). */
+  ipcMain.handle('recover:scan', async (_e, p) => {
+    const dest = rootOf(p);
+    if (!dest) return { error: mt('Saisissez un chemin réseau absolu (lecteur « {a} » ou « {b} »).', NET_EX) };
+    try {
+      await fs.promises.stat(dest);
+    } catch {
+      return { error: mt('Chemin réseau injoignable. Vérifiez qu’il est connecté, puis réessayez.') };
+    }
+    try {
+      const users = (await engine.listUsers(dest)).map((u) => ({ ...u, needsCode: engine.needsCode(u, SESSION_USER) }));
+      return { dest, users };
+    } catch (e) {
+      return e.code === 'DENIED' ? { dest, denied: true, users: [] } : { error: e.message };
+    }
+  });
+
+  // Droits NTFS d'un autre PC / d'une autre installation : reprise de propriété (demande l'accord de Windows, UAC).
+  ipcMain.handle('recover:take', async (_e, { path: p, user }) => {
+    const dest = rootOf(p);
+    const dir = path.join(dest, 'Backin-Time');
+    if (process.platform !== 'win32' || !dest || !/^[^\\/:*?"<>|]+$/.test(String(user || 'x'))) return { error: mt('Reprise de propriété impossible ici.') };
+    const q = (x) => String(x).replace(/'/g, "''");
+    const me = `${process.env.USERDOMAIN || ''}\\${process.env.USERNAME || ''}`.replace(/^\\/, '');
+    const cmd = `takeown /f "${dir}" /r /d o; icacls "${dir}" /grant "${me}:(OI)(CI)F" /t /c /q`;
+    return new Promise((resolve) => {
+      require('child_process').execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile','-Command','${q(cmd)}'`], { windowsHide: true, timeout: 600000 }, (err) => resolve(err ? { error: mt('Reprise de propriété refusée ou impossible. Ouvrez Backin-Time en administrateur.') } : { ok: true }));
+    });
+  });
+
+  /** Adopte les sauvegardes d'un utilisateur d'un autre PC / d'une autre session : le code est exigé s'il est défini. */
+  ipcMain.handle('recover:open', async (_e, { path: p, user, code, kind }) => {
+    try {
+      const dest = rootOf(p);
+      if (!dest || !/^[^\\/:*?"<>|]{1,64}$/.test(String(user || ''))) return { error: mt('Sauvegarde introuvable.') };
+      const info = (await engine.listUsers(dest)).find((u) => u.user === user);
+      if (!info) return { error: mt('Sauvegarde introuvable.') };
+      if (engine.needsCode(info, SESSION_USER) && !(await engine.verifyCode(dest, user, code))) return { error: mt('Code de réplication incorrect.'), badCode: true };
+      engine.Store.user = user;
+      store = null;
+      const patch = { storeUser: user === SESSION_USER ? '' : user };
+      if (kind === 'net') Object.assign(patch, { netEnabled: true, netPath: dest });
+      else {
+        patch.destPath = dest;
+        try { patch.destDev = String(fs.statSync(dest, { bigint: true }).dev); } catch { patch.destDev = ''; }
+        patch.destId = await engine.Store.ensureId(dest).catch(() => '');
+      }
+      // Les dossiers sauvegardés viennent du manifeste le plus récent ; le profil de l'ancien utilisateur est remplacé par celui d'ici.
+      const st = new engine.Store(dest);
+      const [last] = await st.listSnapshots();
+      if (last) {
+        const man = await st.loadManifest(last.id);
+        const prof = process.env.USERPROFILE || '';
+        patch.sources = man.sources.map((x) => ({
+          id: x.id, label: x.label, enabled: true,
+          path: x.id === EXTRAS_ID ? extrasDir() : x.id === BIN_ID ? binDir() : engine.remapProfile(x.path, prof),
+        }));
+        patch.extrasAsked = true; patch.binAsked = true;
+      }
+      return config.set(patch);
+    } catch (e) {
+      engine.Store.user = config.get().storeUser || SESSION_USER;
+      return { error: e.message || String(e) };
+    }
+  });
+
+  ipcMain.handle('code:status', async () => {
+    const dest = await scheduler.activeDest();
+    return { available: !!dest, protected: dest ? await engine.hasCode(dest, engine.Store.user) : false };
+  });
+  /** Définit, change ou retire (code vide) le code de réplication sur tous les supports joignables. */
+  ipcMain.handle('code:set', async (_e, { code, current }) => {
+    try {
+      const c = config.get();
+      const dests = [];
+      if (await scheduler.usbOk()) dests.push(c.destPath);
+      if ((await scheduler.netStatus()) === 'ok') { scheduler.netStore(); dests.push(c.netPath); }
+      if (!dests.length) return { error: mt('Le support de sauvegarde est introuvable. Branchez la clé USB.') };
+      for (const d of dests) await engine.setCode(d, engine.Store.user, { code, current });
+      return { ok: true, protected: !!code };
+    } catch (e) {
+      return { error: e.code === 'BAD_CODE' ? mt('Code actuel incorrect.') : e.code === 'SHORT_CODE' ? mt('Le code doit contenir au moins 6 caractères.') : e.message };
+    }
   });
 
   ipcMain.handle('backup:now', async () => {
@@ -354,9 +479,14 @@ function registerIpc() {
 
   ipcMain.handle('snaps:list', async () => {
     if (!config.isConfigured()) return { online: false, snapshots: [] };
-    const status = await getStore().probe(config.get().destDev, config.get().destId);
-    if (status !== 'ok') return { online: false, locked: status === 'locked', snapshots: [] };
-    return { online: true, snapshots: await getStore().listSnapshots() };
+    const c = config.get();
+    const st = await activeStore();
+    const pending = await scheduler.countPending();
+    if (!st) {
+      const status = c.destPath ? await getStore(c.destPath).probe(c.destDev, c.destId) : 'absent';
+      return { online: false, locked: status === 'locked', pending, snapshots: [] };
+    }
+    return { online: true, pending, netOnline: st.dest === c.netPath, snapshots: await st.listSnapshots() };
   });
 
   ipcMain.handle('dir:list', async (_e, { snapshotId, root, rel = '' }) => {
@@ -364,7 +494,7 @@ function registerIpc() {
     let entries;
     if (!snapshotId) entries = await engine.listLive(src, rel);
     else {
-      const manifest = await getStore().loadManifest(snapshotId);
+      const manifest = await (await activeStore()).loadManifest(snapshotId);
       const view = new engine.SnapshotView(manifest);
       entries = await engine.annotateMissing(view.listDir(root, rel), src);
     }
@@ -379,14 +509,14 @@ function registerIpc() {
       let file;
       if (!snapshotId) file = engine.safeJoin(guardRoot(root).path, rel);
       else {
-        const manifest = await getStore().loadManifest(snapshotId);
+        const st = await activeStore();
+        const manifest = await st.loadManifest(snapshotId);
         const e = manifest.entries[engine.toKey(root, rel)];
         if (!e || e.t !== 'f' || e.s > 25 * 1024 * 1024) return null;
-        file = getStore().objectPath(e.h);
+        file = st.objectPath(e.h);
       }
-      const img = nativeImage.createFromBuffer(await fs.promises.readFile(file));
-      if (img.isEmpty()) return null;
-      return img.resize({ width: 96, quality: 'good' }).toDataURL();
+      const png = await imaging.resize({ file, width: 96, format: 'png' });
+      return png ? 'data:image/png;base64,' + png.toString('base64') : null;
     } catch {
       return null;
     }
@@ -396,12 +526,12 @@ function registerIpc() {
     if (t && t.mode === 'dir' && t.targetDir) return { mode: 'dir', targetDir: String(t.targetDir) };
     return { mode: 'original' };
   };
-  ipcMain.handle('restore:preflight', (_e, { snapshotId, items, target }) =>
-    engine.preflight({ dest: config.get().destPath, snapshotId, items, target: targetOf(target) })
+  ipcMain.handle('restore:preflight', async (_e, { snapshotId, items, target }) =>
+    engine.preflight({ dest: await scheduler.activeDest(), snapshotId, items, target: targetOf(target) })
   );
   ipcMain.handle('restore:run', async (_e, { snapshotId, items, target, conflict }) => {
     const res = await engine.restore({
-      dest: config.get().destPath,
+      dest: await scheduler.activeDest(),
       snapshotId,
       items,
       target: targetOf(target),
@@ -418,7 +548,7 @@ function registerIpc() {
       fs.mkdirSync(tmp, { recursive: true });
       // On restaure chaque groupe en entier (Edge, Firefox, Acces-rapide, Liens…) pour conserver l'arborescence.
       const tops = [...new Set((items || []).map((i) => String(i.rel).split('/')[0]).filter(Boolean))];
-      const res = await engine.restore({ dest: config.get().destPath, snapshotId, items: tops.map((rel) => ({ root: EXTRAS_ID, rel })), target: { mode: 'dir', targetDir: tmp }, conflict: 'replace' });
+      const res = await engine.restore({ dest: await scheduler.activeDest(), snapshotId, items: tops.map((rel) => ({ root: EXTRAS_ID, rel })), target: { mode: 'dir', targetDir: tmp }, conflict: 'replace' });
       if (res.aborted) return { aborted: res.aborted };
       const r = await applyExtras(tmp);
       return { ...r, message: extrasSummary(r) };
@@ -436,8 +566,10 @@ function registerIpc() {
   // Aperçu : ne supprime rien, annonce ce qui serait supprimé et la place libérée.
   ipcMain.handle('purge:preview', async (_e, policy) => {
     try {
-      if (!config.isConfigured() || !(await getStore().isOnline(config.get().destDev, config.get().destId))) return { error: mt('Le support de sauvegarde est introuvable. Branchez la clé USB.') };
-      return await engine.purge({ dest: config.get().destPath, policy: policyOf(policy || config.get().retention), dryRun: true });
+      const dest = config.isConfigured() ? await scheduler.activeDest() : '';
+      if (!dest) return { error: mt('Le support de sauvegarde est introuvable. Branchez la clé USB.') };
+      if (dest === config.get().netPath) scheduler.netStore();
+      return await engine.purge({ dest, policy: policyOf(policy || config.get().retention), dryRun: true });
     } catch (e) {
       return { error: e.message };
     }
@@ -457,9 +589,9 @@ function registerIpc() {
 
   // ----- Décors -----
   ipcMain.handle('skin:list', () => skins.list());
-  ipcMain.handle('skin:thumb', (_e, id) => {
+  ipcMain.handle('skin:thumb', async (_e, id) => {
     try {
-      return skins.thumb(String(id));
+      return await skins.thumb(String(id));
     } catch {
       return null;
     }
@@ -479,7 +611,7 @@ function registerIpc() {
     });
     if (r.canceled || !r.filePaths[0]) return { canceled: true };
     try {
-      return { skin: skins.add(r.filePaths[0]) };
+      return { skin: await skins.add(r.filePaths[0]) };
     } catch (e) {
       return { error: e.message };
     }
@@ -511,7 +643,8 @@ function registerIpc() {
   app.setPath('userData', dataDir);
 }
 // Chaque utilisateur Windows a son propre dossier de sauvegarde sur le support.
-engine.Store.user = String(require('os').userInfo().username || 'utilisateur').replace(/[^\w.\- ]/g, '_').slice(0, 64) || 'utilisateur';
+const SESSION_USER = String(require('os').userInfo().username || 'utilisateur').replace(/[^\w.\- ]/g, '_').slice(0, 64) || 'utilisateur';
+engine.Store.user = SESSION_USER;
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 else {
@@ -519,10 +652,13 @@ else {
   app.on('before-quit', () => (quitting = true));
   app.whenReady().then(() => {
     config = new Config(app.getPath('userData'));
+    // Récupération sur un autre PC : on peut avoir adopté le dossier d'un autre utilisateur du support.
+    if (config.get().storeUser) engine.Store.user = config.get().storeUser;
     strings.setLangSource(() => (config && config.get().lang) || app.getLocale());
     skins = new Skins(app.getPath('userData'), config);
     scheduler = new Scheduler({
       config,
+      spoolDir: path.join(app.getPath('userData'), 'attente'),
       prepare: async () => {
         const on = (id) => config.get().sources.find((q) => q.id === id && q.enabled !== false);
         if (on(EXTRAS_ID)) await stageExtras(on(EXTRAS_ID).path);

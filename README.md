@@ -154,6 +154,14 @@ ré-encodée en JPEG) : le fichier d'origine peut être déplacé. La croix sur 
 Ajouter un décor fourni : déposer l'image dans `assets/skins/` et ajouter une ligne à
 `assets/skins/skins.json`.
 
+## Chemin réseau, mise en attente et récupération
+
+- **Où sauvegarder** : une clé USB / un disque externe, un **chemin réseau** (lettre de lecteur `Z:\Sauvegardes` ou chemin absolu `\\serveur\partage\Sauvegardes`), ou **les deux à la fois**. Un bouton « Tester la connexion » vérifie que le dossier est joignable et accessible en écriture.
+- **Réseau perdu** : les sauvegardes continuent dans un dépôt d'attente local (`attente` dans les données de l'application). Seuls les fichiers nouveaux ou modifiés y sont copiés (comparaison avec le dernier état connu du réseau). Si le disque de l'ordinateur manque de place (moins de 2 Go), le dépôt d'attente passe sur le **support de réserve** désigné dans les réglages (disque externe).
+- **Réseau revenu** : l'attente est renvoyée automatiquement, puis vidée. Avec clé **et** réseau, les deux dépôts sont remis à niveau dans les deux sens (seuls les instantanés plus récents que le dernier du dépôt cible sont copiés ; un instantané purgé volontairement n'est pas recopié).
+- **PC remplacé, formaté ou HS** : à la première ouverture (« J'ai déjà des sauvegardes »), ou dans Réglages › Sécurité et récupération, indiquez la clé, le disque ou le chemin réseau. Backin-Time liste les sauvegardes trouvées (un dossier par utilisateur Windows), les relie à cette installation et remet vos dossiers dans le **profil de la session actuelle** (`C:\Users\ancien\…` devient `C:\Users\nouveau\…`). Si les droits NTFS d'une autre installation de Windows bloquent l'accès, « Reprendre les droits » demande l'accord de Windows (administrateur).
+- **Code de réplication (facultatif)** : défini dans les réglages, il est exigé pour ouvrir ces sauvegardes depuis une autre machine ou une autre session Windows (empreinte `scrypt` dans `store.json`, jamais le code lui-même). Sans code, l'ouverture reste libre (les droits NTFS du support font alors foi). **Notez-le : sans lui, une autre machine ne peut pas ouvrir vos sauvegardes.**
+
 ## Interface et langues
 
 L'interface est organisée pour laisser la fenêtre de l'explorateur occuper toute la hauteur de l'écran :

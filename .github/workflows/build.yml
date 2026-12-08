@@ -22,6 +22,12 @@ jobs:
         env:
           CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      - name: Taille de l'installateur et de l'application
+        shell: pwsh
+        run: |
+          Get-ChildItem dist/*.exe | ForEach-Object { "{0} : {1:N1} Mo" -f $_.Name, ($_.Length/1MB) }
+          $u = Get-ChildItem dist/win-unpacked -Recurse -File | Measure-Object Length -Sum; "win-unpacked : {0:N1} Mo" -f ($u.Sum/1MB)
+          Get-ChildItem dist/win-unpacked -File | Sort-Object Length -Descending | Select-Object -First 8 Name, @{n='Mo';e={[math]::Round($_.Length/1MB,1)}} | Format-Table -AutoSize
       - uses: actions/upload-artifact@v4
         with:
           name: Backin-Time-Windows
