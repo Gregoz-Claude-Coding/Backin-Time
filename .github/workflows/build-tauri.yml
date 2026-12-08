@@ -51,12 +51,13 @@ jobs:
           $exe = Get-ChildItem $dir -Filter *.exe | Where-Object { $_.Name -notlike 'uninst*' } | Select-Object -First 1
           $p = Start-Process $exe.FullName -PassThru
           Start-Sleep -Seconds 20
-          "Application vivante : " + (-not $p.HasExited)
+          $alive = -not $p.HasExited
+          "Application vivante : $alive"
           "Service node lancé : " + [bool](Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dir*" })
           $log = Join-Path $env:APPDATA 'Backin-Time/service.log'
           if (Test-Path $log) { '--- service.log ---'; Get-Content $log -Tail 40 }
           Get-Process | Where-Object { $_.Name -like 'backin*' -or $_.Path -like "$dir*" } | Stop-Process -Force -ErrorAction SilentlyContinue
-          if ($p.HasExited) { throw "L'application s'est arrêtée au démarrage (code $($p.ExitCode))" }
+          if (-not $alive) { throw "L'application s'est arrêtée au démarrage (code $($p.ExitCode))" }
       - uses: actions/upload-artifact@v4
         with:
           name: Backin-Time-Windows-Tauri
