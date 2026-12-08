@@ -1,4 +1,4 @@
-// Pont entre l'interface et la coque Tauri : expose le même `window.api` que preload.js (Electron).
+// Pont entre l'interface et la coque Tauri : expose le même `window.api` que la coque.
 (function () {
   const T = window.__TAURI__;
   if (!T || window.api) return;

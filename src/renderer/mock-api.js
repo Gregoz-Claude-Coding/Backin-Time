@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Simulation de l'API Electron, utilisée uniquement pour prévisualiser
+ * Simulation de l'API de la coque, utilisée uniquement pour prévisualiser
  * l'interface dans un navigateur (npm run preview). Sans effet dans
  * l'application : window.api existe déjà grâce au preload.
  */

@@ -1,69 +1,15 @@
 {
   "name": "backin-time",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "description": "Sauvegarde et machine à remonter le temps pour vos fichiers personnels, sur clé USB.",
-  "main": "src/main/main.js",
+  "main": "src/sidecar/index.js",
   "author": "Backin-Time",
   "license": "MIT",
   "private": true,
   "scripts": {
-    "start": "electron .",
     "test": "node --test \"test/**/*.test.js\"",
     "preview": "node scripts/preview-server.js",
-    "dist": "electron-builder --win --x64 --publish never",
-    "tauri:prepare": "node scripts/prepare-ui.js"
-  },
-  "devDependencies": {
-    "electron": "^45.6.1",
-    "electron-builder": "^26.18.0"
-  },
-  "build": {
-    "appId": "app.backintime.desktop",
-    "productName": "Backin-Time",
-    "directories": {
-      "output": "dist",
-      "buildResources": "build"
-    },
-    "files": [
-      "src/**/*",
-      "assets/**/*",
-      "package.json",
-      "!**/*.test.js",
-      "!**/*.md",
-      "!**/*.map"
-    ],
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "icon": "build/icon.png"
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "perMachine": false,
-      "differentialPackage": false
-    },
-    "compression": "maximum",
-    "electronLanguages": [
-      "fr",
-      "en-US",
-      "en-GB",
-      "de",
-      "es",
-      "it",
-      "pt-PT",
-      "pt-BR",
-      "nl",
-      "pl",
-      "ro",
-      "hu"
-    ],
-    "afterPack": "scripts/after-pack.js"
+    "prepare:ui": "node scripts/prepare-ui.js",
+    "build": "npx tauri build"
   }
 }

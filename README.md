@@ -26,21 +26,23 @@ Raccourcis : `↑` / `↓` changent de date, `Ctrl+A` sélectionne tout, `Échap
 ## Développement
 
 ```
-npm install
-npm test          # moteur de sauvegarde (Node pur, sans Electron)
-npm start         # lance l'application (Electron)
-npm run preview   # interface seule dans un navigateur, avec données fictives (http://localhost:5173)
-npm run dist      # installateur Windows (dist/), à lancer sous Windows
+npm test            # moteur, planificateur et service (Node pur)
+npm run preview     # interface seule dans un navigateur, avec données fictives (http://localhost:5173/src/renderer/index.html)
+npm run prepare:ui  # prépare l'interface (dist-ui) et le service (src-tauri/resources/app)
+npm run build       # installateur Windows (Tauri + WebView2) ; nécessite Rust, la CLI Tauri et node.exe dans src-tauri/resources/node/
 ```
 
-L'installateur est aussi produit par GitHub Actions (`.github/workflows/build.yml`) : le fichier
-`Backin-Time-Setup-*.exe` est disponible dans les artefacts de chaque exécution.
+L'application est une coque **Tauri 2 / WebView2** (Rust) qui embarque un service Node pour le moteur.
+L'installateur (~30 Mo) est produit par GitHub Actions (`.github/workflows/build-tauri.yml`) : il est
+disponible dans l'artefact `Backin-Time-Windows-Tauri` de chaque exécution, et joint aux releases `v*`.
 
 ## Architecture
 
 ```
 src/engine/    moteur sans dépendance : sauvegarde, navigation, restauration (testé)
-src/main/      processus principal Electron : fenêtre, zone de notification, planification, IPC
+src/main/      service Node : planification, réglages, commandes de l'interface (main.js)
+src/sidecar/   lance main.js hors Electron : pont JSON avec la coque (fenêtre, icône, notifications, dialogues)
+src-tauri/     coque Rust Tauri 2 (WebView2) : fenêtre, zone de notification, images, installateur NSIS
 src/renderer/  interface (HTML/CSS/JS sans framework) ; mock-api.js = API fictive pour l'aperçu
 assets/skins/  décors
 test/          tests du moteur
