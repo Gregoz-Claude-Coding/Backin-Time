@@ -1,4 +1,5 @@
 'use strict';
+const { remapProfile } = require('./recovery');
 const fsp = require('fs').promises;
 const path = require('path');
 const { Store } = require('./store');
@@ -31,7 +32,7 @@ function plan(manifest, items, target) {
     for (const [key, e] of view.subtree(topKey)) {
       const relFromRoot = key.slice(it.root.length + 1);
       let dst;
-      if (target.mode === 'original') dst = it.root === 'corbeille' ? binOriginal(relFromRoot) : safeJoin(src.path, relFromRoot);
+      if (target.mode === 'original') dst = it.root === 'corbeille' ? binOriginal(relFromRoot) : safeJoin(remapProfile(src.path, process.env.USERPROFILE), relFromRoot);
       else {
         const relFromParent = parentRel ? relFromRoot.slice(parentRel.length + 1) : relFromRoot;
         dst = safeJoin(target.targetDir, relFromParent);

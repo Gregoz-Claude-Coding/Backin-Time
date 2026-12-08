@@ -4,6 +4,8 @@ module.exports = {
   ...require('./browse'),
   ...require('./restore'),
   ...require('./retention'),
+  ...require('./replicate'),
+  ...require('./recovery'),
   ...require('./paths'),
   Store: require('./store').Store,
 };

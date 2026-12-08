@@ -67,7 +67,7 @@ class Store {
           /* fichier illisible : on le réécrit */
         } else throw e;
       }
-      await fsp.writeFile(metaFile, JSON.stringify({ format: FORMAT, createdAt: Date.now(), id: crypto.randomUUID() }));
+      await fsp.writeFile(metaFile, JSON.stringify({ format: FORMAT, createdAt: Date.now(), id: crypto.randomUUID(), owner: { user: Store.user || '', host: os.hostname() } }));
     }
     // nettoyage des restes d'une sauvegarde interrompue
     for (const f of await fsp.readdir(this.tmpDir).catch(() => [])) {
@@ -174,15 +174,27 @@ class Store {
     const f = Store.idFile(dest);
     let m;
     try { m = JSON.parse(await fsp.readFile(f, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return ''; m = {}; }
-    if (!m.id) {
-      m.id = crypto.randomUUID();
+    if (!m.owner) { m.owner = { user: Store.user || '', host: os.hostname() }; m._stamp = true; }
+    if (!m.id || m._stamp) {
+      delete m._stamp;
+      if (!m.id) m.id = crypto.randomUUID();
       await fsp.writeFile(f + '.tmp', JSON.stringify({ format: FORMAT, createdAt: Date.now(), ...m }));
       await fsp.rename(f + '.tmp', f);
     }
     return String(m.id);
   }
 
+  /** Chemin réseau (UNC, ou désigné comme tel par l'application) : pas de droits NTFS ni de migration à y faire. */
+  static isNet(dest) {
+    const d = String(dest || '');
+    return d.startsWith('\\\\') || d.startsWith('//') || Store.netDests.has(path.resolve(d).toLowerCase());
+  }
+
   static async prepareUser(dest) {
+    if (Store.isNet(dest)) {
+      await fsp.mkdir(path.join(dest, ROOT_DIR, USERS_DIR, Store.user), { recursive: true });
+      return;
+    }
     await Store.migrateRoot(dest);
     const root = path.join(dest, ROOT_DIR);
     const mine = path.join(root, USERS_DIR, Store.user);
@@ -350,6 +362,7 @@ class Store {
   }
 }
 
+Store.netDests = new Set(); // destinations réseau (lecteur réseau monté ou chemin local désigné), en minuscules
 Store.user = null; // nom de l'utilisateur Windows (défini par l'application) ; null = dossier à plat
 
 module.exports = { Store, USERS_DIR, ROOT_DIR, FORMAT, goneError };

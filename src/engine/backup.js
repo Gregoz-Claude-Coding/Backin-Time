@@ -79,23 +79,27 @@ async function walk(srcId, absDir, rel, excluded, skipPaths, onEntry, errors) {
  * @param {(p:{phase:string,done:number,total:number,file?:string})=>void} [o.onProgress]
  * @returns {Promise<{changed:boolean,id?:string,added:number,modified:number,deleted:number,bytes:number,errors:object[]}>}
  */
-async function runBackup({ dest, sources, excludes = DEFAULT_EXCLUDES, onProgress = () => {}, now = Date.now, concurrency = CONCURRENCY }) {
+async function runBackup({ dest, sources, excludes = DEFAULT_EXCLUDES, onProgress = () => {}, now = Date.now, concurrency = CONCURRENCY, baseline = null }) {
   const store = new Store(dest);
   const release = await store.acquireLock('backup');
   try {
-    return await backupLocked({ store, sources, excludes, onProgress, now, concurrency });
+    return await backupLocked({ store, sources, excludes, onProgress, now, concurrency, baseline });
   } finally {
     await release();
   }
 }
 
-async function backupLocked({ store, sources, excludes, onProgress, now, concurrency }) {
+async function backupLocked({ store, sources, excludes, onProgress, now, concurrency, baseline }) {
   await store.init();
   const excluded = makeExcluder(excludes);
   const skipPaths = new Set([path.resolve(store.base)]);
 
   const metas = await store.listSnapshots();
-  const prev = metas[0] ? await store.loadManifest(metas[0].id) : null;
+  // `baseline` : dernier instantané connu du dépôt distant (réseau injoignable). Les fichiers inchangés y sont repris
+  // par référence : leur contenu s'y trouve déjà et ne sera pas recopié dans le dépôt d'attente.
+  const prev = metas[0] ? await store.loadManifest(metas[0].id) : baseline || null;
+  const baseHashes = new Set(baseline ? Object.values(baseline.entries).filter((e) => e.t === 'f').map((e) => e.h) : []);
+  const have = async (h, size) => (await store.hasObject(h, size)) || baseHashes.has(h);
   const prevEntries = prev ? prev.entries : {};
 
   const errors = [];
@@ -151,7 +155,7 @@ async function backupLocked({ store, sources, excludes, onProgress, now, concurr
       if (busy) return keepOld(key, abs, 'FICHIER_OUVERT');
       const st = await fsp.stat(abs);
       const old = prevEntries[key];
-      if (old && old.t === 'f' && old.s === st.size && old.m === st.mtimeMs && (await store.hasObject(old.h, old.s))) {
+      if (old && old.t === 'f' && old.s === st.size && old.m === st.mtimeMs && (await have(old.h, old.s))) {
         entries[key] = old;
       } else if (now() - st.mtimeMs < SETTLE_MS && now() >= st.mtimeMs) {
         return keepOld(key, abs, 'FICHIER_EN_COURS');
