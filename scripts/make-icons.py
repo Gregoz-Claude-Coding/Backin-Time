@@ -131,14 +131,14 @@ def make_app(px=2048):
     return img
 
 
-def tray(px, color, spin=0.0):
-    """Icône de zone de notification : anneau avec flèche + aiguilles, sans fond (lisible à 16/32 px)."""
+def tray(px, color, spin=0.0, bg=((28, 24, 84), (7, 14, 44))):
+    """Icône de zone de notification : comme l'icône de l'application (pastille bleu nuit + symbole clair), lisible sur toute barre des tâches."""
     s = px * 8
     img = Image.new('RGBA', (s, s), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     cx = cy = s / 2
-    R = s * 0.36
-    W = int(s * 0.11)
+    R = s * 0.29
+    W = int(s * 0.10)
     a0, a1 = -52 + spin, 262 + spin
     Ro = R + W / 2
     d.arc([cx - Ro, cy - Ro, cx + Ro, cy + Ro], a0, a1, fill=color, width=W)
@@ -149,13 +149,18 @@ def tray(px, color, spin=0.0):
     ex, ey = cx + R * math.cos(a), cy + R * math.sin(a)
     tx, ty = math.sin(a), -math.cos(a)
     nx, ny = math.cos(a), math.sin(a)
-    L, H = s * 0.2, s * 0.17
+    L, H = s * 0.17, s * 0.15
     d.polygon([(ex + tx * L, ey + ty * L), (ex + nx * H, ey + ny * H), (ex - nx * H, ey - ny * H)], fill=color)
     hw = int(s * 0.08)
     d.line([cx, cy, cx, cy - R * 0.58], fill=color, width=hw)
     d.line([cx, cy, cx + R * 0.42 * math.cos(math.radians(20)), cy + R * 0.42 * math.sin(math.radians(20))], fill=color, width=hw)
     d.ellipse([cx - hw * .7, cy - hw * .7, cx + hw * .7, cy + hw * .7], fill=color)
-    return img.resize((px, px), Image.LANCZOS)
+    base = Image.new('RGBA', (s, s), (0, 0, 0, 0))
+    base.paste(vgrad(s, bg[0], bg[1]), (0, 0), squircle_mask(s, int(s * 0.03)))
+    # fin liseré clair : la pastille reste visible même sur une barre des tâches sombre
+    ring = ImageChops.subtract(squircle_mask(s, int(s * 0.03)), squircle_mask(s, int(s * 0.07)))
+    base.paste(Image.new('RGBA', (s, s), (150, 170, 230, 150)), (0, 0), ring)
+    return Image.alpha_composite(base, img).resize((px, px), Image.LANCZOS)
 
 
 def main():
@@ -164,8 +169,8 @@ def main():
     big.save(os.path.join(ROOT, 'build', 'icon.png'))
     app.resize((512, 512), Image.LANCZOS).save(os.path.join(ROOT, 'assets', 'icons', 'app.png'))
     ic = os.path.join(ROOT, 'assets', 'icons')
-    tray(32, (150, 156, 166, 255)).save(os.path.join(ic, 'tray-off.png'))
-    tray(32, (110, 205, 255, 255)).save(os.path.join(ic, 'tray-idle.png'))
+    tray(32, (190, 195, 204, 255), bg=((78, 82, 92), (46, 49, 58))).save(os.path.join(ic, 'tray-off.png'))
+    tray(32, (120, 215, 255, 255)).save(os.path.join(ic, 'tray-idle.png'))
     for i in range(12):
         tray(32, (110, 205, 255, 255), spin=i * 30).save(os.path.join(ic, f'tray-sync-{i:02d}.png'))
 
