@@ -10,6 +10,7 @@ const { mt } = strings;
 const { listRemovableDrives, quickDrives, driveDiag } = require('./drives');
 const engine = require('../engine');
 const { Skins } = require('./skins');
+const imaging = require('./imaging');
 const { EXTRAS_ID, EXTRAS_LABEL, stageExtras } = require('./extras');
 const { applyExtras, summary: extrasSummary } = require('./extras-restore');
 const { BIN_ID, BIN_LABEL, stageRecycleBin } = require('./recyclebin');
@@ -514,9 +515,8 @@ function registerIpc() {
         if (!e || e.t !== 'f' || e.s > 25 * 1024 * 1024) return null;
         file = st.objectPath(e.h);
       }
-      const img = nativeImage.createFromBuffer(await fs.promises.readFile(file));
-      if (img.isEmpty()) return null;
-      return img.resize({ width: 96, quality: 'good' }).toDataURL();
+      const png = await imaging.resize({ file, width: 96, format: 'png' });
+      return png ? 'data:image/png;base64,' + png.toString('base64') : null;
     } catch {
       return null;
     }
@@ -589,9 +589,9 @@ function registerIpc() {
 
   // ----- Décors -----
   ipcMain.handle('skin:list', () => skins.list());
-  ipcMain.handle('skin:thumb', (_e, id) => {
+  ipcMain.handle('skin:thumb', async (_e, id) => {
     try {
-      return skins.thumb(String(id));
+      return await skins.thumb(String(id));
     } catch {
       return null;
     }
@@ -611,7 +611,7 @@ function registerIpc() {
     });
     if (r.canceled || !r.filePaths[0]) return { canceled: true };
     try {
-      return { skin: skins.add(r.filePaths[0]) };
+      return { skin: await skins.add(r.filePaths[0]) };
     } catch (e) {
       return { error: e.message };
     }

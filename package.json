@@ -10,7 +10,8 @@
     "start": "electron .",
     "test": "node --test \"test/**/*.test.js\"",
     "preview": "node scripts/preview-server.js",
-    "dist": "electron-builder --win --x64 --publish never"
+    "dist": "electron-builder --win --x64 --publish never",
+    "tauri:prepare": "node scripts/prepare-ui.js"
   },
   "devDependencies": {
     "electron": "^45.6.1",

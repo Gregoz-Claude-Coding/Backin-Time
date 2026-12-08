@@ -6,28 +6,26 @@ const os = require('os');
 const path = require('path');
 const Module = require('module');
 
-// Faux module « electron » : nativeImage minimal, suffisant pour la logique d'import.
-const fake = {
-  nativeImage: {
-    createFromPath: (p) => {
-      let size = { width: 100, height: 100 };
+// Faux hôte de traitement d'images : la taille est lue dans le contenu du fichier (« 2000x1200 … »).
+global.__btHost = {
+  call: async (method, a) => {
+    assert.equal(method, 'image');
+    let size = { width: 100, height: 100 };
+    if (a.file) {
+      let txt;
       try {
-        const m = /^(\d+)x(\d+)/.exec(fs.readFileSync(p, 'utf8'));
-        if (m) size = { width: +m[1], height: +m[2] };
+        txt = fs.readFileSync(a.file, 'utf8');
       } catch {
-        return { isEmpty: () => true };
+        throw new Error('illisible');
       }
-      return { isEmpty: () => false, getSize: () => size, resize: (o) => ({ ...this, isEmpty: () => false, getSize: () => ({ width: o.width, height: 1 }), toJPEG: () => Buffer.from('jpg'), resize: () => null }), toJPEG: () => Buffer.from('jpg') };
-    },
+      const m = /^(\d+)x(\d+)/.exec(txt);
+      if (m) size = { width: +m[1], height: +m[2] };
+    }
+    return { ...size, b64: a.info ? undefined : Buffer.from('jpg').toString('base64') };
   },
-};
-const origLoad = Module._load;
-Module._load = function (req, ...a) {
-  return req === 'electron' ? fake : origLoad.call(this, req, ...a);
 };
 const { Skins } = require('../src/main/skins');
 const { Config } = require('../src/main/config');
-Module._load = origLoad;
 
 function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-skin-'));
@@ -43,11 +41,11 @@ test('décors fournis listés depuis le manifeste', () => {
   assert.equal(l.current, 'aurore');
 });
 
-test('ajout, sélection et suppression d\'une image personnelle', () => {
+test('ajout, sélection et suppression d\'une image personnelle', async () => {
   const { dir, config, skins } = setup();
   const img = path.join(dir, 'Mon_paysage.png');
   fs.writeFileSync(img, '2000x1200 fake');
-  const r = skins.add(img);
+  const r = await skins.add(img);
   assert.match(r.id, /^custom-[a-z0-9]{6,20}$/);
   assert.equal(r.label, 'Mon paysage');
   assert.equal(config.get().skin, r.id);
@@ -57,14 +55,14 @@ test('ajout, sélection et suppression d\'une image personnelle', () => {
   assert.ok(!fs.existsSync(path.join(dir, 'backgrounds', r.id + '.jpg')));
 });
 
-test('refus : mauvais format, trop petite, identifiant forgé', () => {
+test('refus : mauvais format, trop petite, identifiant forgé', async () => {
   const { dir, skins } = setup();
   const txt = path.join(dir, 'a.gif');
   fs.writeFileSync(txt, '2000x1200');
-  assert.throws(() => skins.add(txt), /Format/);
+  await assert.rejects(() => skins.add(txt), /Format/);
   const small = path.join(dir, 's.png');
   fs.writeFileSync(small, '300x200');
-  assert.throws(() => skins.add(small), /petite/);
+  await assert.rejects(() => skins.add(small), /petite/);
   assert.throws(() => skins.image('../../etc/passwd'), /inconnu/);
   assert.throws(() => skins.image('custom-zzzzzzzz'), /inconnu/);
 });

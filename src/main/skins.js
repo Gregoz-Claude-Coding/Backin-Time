@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { nativeImage } = require('electron');
+const imaging = require('./imaging');
 
 const SKINS_DIR = path.join(__dirname, '..', '..', 'assets', 'skins');
 const MAX_INPUT = 60 * 1024 * 1024; // 60 Mo
@@ -54,38 +54,39 @@ class Skins {
   }
 
   /** Miniature d'un décor personnalisé (créée à l'import, relue depuis le disque : aucun décodage d'image lourde ici). */
-  thumb(id) {
+  async thumb(id) {
     const file = this._customFile(id);
     const tfile = file.replace(/\.jpg$/, '.thumb.jpg');
     let buf;
     try {
       buf = fs.readFileSync(tfile);
     } catch {
-      const img = nativeImage.createFromPath(file);
-      if (img.isEmpty()) return null;
-      buf = img.resize({ width: 320, quality: 'good' }).toJPEG(80);
+      buf = await imaging.resize({ file, width: 320, format: 'jpeg', quality: 80 });
+      if (!buf) return null;
       fs.writeFileSync(tfile, buf);
     }
     return 'data:image/jpeg;base64,' + buf.toString('base64');
   }
 
   /** Importe une image choisie par l'utilisateur : validée, réduite à 2560 px max, ré-encodée en JPEG. */
-  add(filePath) {
+  async add(filePath) {
     const customs = this.config.get().customSkins || [];
     if (customs.length >= MAX_CUSTOM) throw new Error(`Limite de ${MAX_CUSTOM} images personnelles atteinte : supprimez-en une.`);
     const ext = path.extname(filePath).toLowerCase();
     if (!EXT.has(ext)) throw new Error('Format non pris en charge : utilisez une image JPG, PNG ou BMP.');
     const st = fs.statSync(filePath);
     if (!st.isFile() || st.size > MAX_INPUT) throw new Error('Image trop volumineuse (60 Mo maximum).');
-    let img = nativeImage.createFromPath(filePath);
-    if (img.isEmpty()) throw new Error('Image illisible.');
-    const { width, height } = img.getSize();
+    const size = await imaging.info({ file: filePath });
+    if (!size) throw new Error('Image illisible.');
+    const { width, height } = size;
     if (width < 800 || height < 450) throw new Error('Image trop petite (au moins 800 × 450 px).');
-    if (width > 2560) img = img.resize({ width: 2560, quality: 'best' });
+    const full = await imaging.resize({ file: filePath, width: Math.min(width, 2560), format: 'jpeg', quality: 90 });
+    const small = full && (await imaging.resize({ buf: full, width: 320, format: 'jpeg', quality: 80 }));
+    if (!full || !small) throw new Error('Image illisible.');
     const id = 'custom-' + Math.random().toString(36).slice(2, 10).padEnd(6, '0');
     fs.mkdirSync(this.dir, { recursive: true });
-    fs.writeFileSync(path.join(this.dir, id + '.jpg'), img.toJPEG(90));
-    fs.writeFileSync(path.join(this.dir, id + '.thumb.jpg'), img.resize({ width: 320, quality: 'good' }).toJPEG(80));
+    fs.writeFileSync(path.join(this.dir, id + '.jpg'), full);
+    fs.writeFileSync(path.join(this.dir, id + '.thumb.jpg'), small);
     const label = path.basename(filePath, ext).replace(/[_-]+/g, ' ').slice(0, 24) || 'Mon image';
     this.config.set({ customSkins: [...customs, { id, label }], skin: id });
     return { id, label, custom: true };
