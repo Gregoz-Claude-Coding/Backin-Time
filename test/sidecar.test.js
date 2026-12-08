@@ -21,7 +21,7 @@ function startHost() {
   const sent = [];
   const waiting = new Map();
   let id = 1;
-  const send = (o) => child.stdin.write(JSON.stringify(o) + '\n');
+  const send = (o) => child.stdin.writable && child.stdin.write(JSON.stringify(o) + '\n');
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
     const m = JSON.parse(line); // toute ligne non JSON sur stdout casserait le protocole
     if (m.t === 'call') {
