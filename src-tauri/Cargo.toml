@@ -1,6 +1,6 @@
 [package]
 name = "backin-time"
-version = "0.10.1"
+version = "0.11.0"
 description = "Backin-Time : sauvegarde et machine à remonter le temps"
 edition = "2021"
 license = "MIT"

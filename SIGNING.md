@@ -19,9 +19,7 @@ un certificat auto-signé ne change rien. Aucun certificat ne peut être créé 
 Depuis 2023, les nouveaux certificats de signature de code (OV comme EV) sont fournis avec la clé
 privée **sur un jeton USB ou dans un service cloud** : on ne peut plus les exporter en `.pfx`. Une
 signature depuis GitHub Actions passe donc par un service de signature cloud (Artifact Signing,
-SignPath, SSL.com eSigner, DigiCert KeyLocker…) et non par de simples secrets `CSC_LINK`. Les secrets
-`WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD` du workflow ne servent que si vous disposez d'un ancien
-certificat `.pfx` exportable.
+SignPath, SSL.com eSigner, DigiCert KeyLocker…) et non par de simples secrets `CSC_LINK`. Le workflow actuel (Tauri) ne signe pas encore l'installateur : la signature sera branchée sur le fournisseur choisi.
 
 ## Étapes générales
 
